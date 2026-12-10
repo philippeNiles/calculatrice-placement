@@ -38,6 +38,10 @@ h1,h2,h3,p{margin:0}
 input[type=text],select{width:100%;min-height:40px;border:1px solid var(--line);background:var(--field);color:var(--ink);border-radius:6px;padding:7px 10px;font:inherit;font-size:15px}
 .unit input[type=text]{text-align:right;font-variant-numeric:tabular-nums;padding-right:28px}
 .unit.long input[type=text]{padding-right:50px}
+.unit.pre input[type=text]{padding-right:10px;padding-left:24px}.unit.pre span{right:auto;left:10px}
+.row.prov,.row.one{grid-template-columns:1fr}.row.prov{margin-bottom:18px}
+.langs{display:flex;gap:4px;margin-bottom:16px}.langs button{border-color:transparent;min-height:36px;padding:4px 12px;color:var(--ink2)}.langs button[aria-pressed=true]{background:var(--btn);color:var(--btnink)}
+.whobox{margin-bottom:18px}.names b{font-size:14px;font-weight:650;text-align:right;overflow-wrap:anywhere}.hint{font-size:13px;color:var(--ink2);margin:-4px 0 11px}.debt .own{align-items:center;font-size:14px}.debt .own select{flex:1}
 input[aria-invalid=true]{border-color:var(--err)}
 .names{display:grid;grid-template-columns:minmax(0,1fr) 104px 104px;gap:10px;margin-bottom:11px;align-items:center}
 .check{display:flex;gap:10px;align-items:flex-start;margin-bottom:11px;font-size:15px;line-height:1.35;cursor:pointer}
@@ -67,7 +71,9 @@ dialog .err{color:var(--err);margin:0 0 12px}dialog .err:empty{display:none}
 .answer h2{font-size:33px;line-height:1.14;letter-spacing:-.015em;text-wrap:balance;max-width:24ch}
 .answer h2+p{font-size:17px;color:var(--ink);margin-top:12px}
 .plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:28px;margin-top:26px}
-.plan h3{font-size:16px;font-weight:650;padding-bottom:8px;border-bottom:2px solid var(--ink)}
+.plan h3,.plan h4{margin:0;font-size:16px;font-weight:650;padding-bottom:8px;border-bottom:2px solid var(--ink)}
+.person{margin-top:30px}.person>h3{font-size:20px;font-weight:700}.person .plan{margin-top:12px}.person+.person{border-top:1px solid var(--line);padding-top:24px}
+.scroll+.note{margin-top:14px}.sheet section>h3{font-size:17px;font-weight:650;margin-top:28px}td small{display:block;color:var(--ink2);font-size:13px;font-weight:400}
 .plan ul{list-style:none;margin:0;padding:0}
 .plan li{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:2px 10px;padding:9px 0;border-bottom:1px solid var(--grid);align-items:baseline}
 .plan li b{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:650}
@@ -127,32 +133,46 @@ tr.best td{font-weight:650}
 <body>
 <div class="page">
   <form class="inputs" id="form" autocomplete="off" onsubmit="return false">
-    <h1>CELI, REER ou hypothèque&nbsp;: où mettre votre argent</h1>
-    <p class="intro">Les résultats changent pendant que vous tapez. Vos chiffres ne quittent pas cet appareil.</p>
+    <div class="langs"><button type="button" data-lang="fr" lang="fr">Français</button><button type="button" data-lang="en" lang="en">English</button></div>
+    <h1 id="h1"></h1>
+    <p class="intro" id="intro"></p>
     <div class="vault" id="vault"></div>
     <div id="groups"></div>
-    <div class="tools"><button type="button" id="print">Imprimer</button><button type="button" id="reset">Remettre l'exemple</button></div>
+    <div class="tools"><button type="button" id="print"></button><button type="button" id="reset"></button></div>
   </form>
   <main class="sheet" id="out"></main>
 </div>
 <dialog id="dlg"><form id="dlgForm" method="dialog">
   <h2 id="dlgT"></h2><p id="dlgP"></p>
   <label id="l1"><span></span><input type="password" id="pw1"></label>
-  <label id="l2">Confirmez le mot de passe<input type="password" id="pw2" autocomplete="new-password"></label>
+  <label id="l2"><span></span><input type="password" id="pw2" autocomplete="new-password"></label>
   <p class="err" id="dlgE" role="alert"></p>
   <div class="btns"><button type="submit" class="main" id="dlgOk"></button><button type="button" id="dlgNo"></button></div>
 </form></dialog>
 <input type="file" id="file" accept=".json,application/json" hidden>
-<a class="jump" id="jump" href="#out">Voir les résultats</a>
+<a class="jump" id="jump" href="#out"></a>
 
 <script id="engine">
 "use strict";
-/* ---------- Données fiscales (Québec, taux combinés fédéral + provincial) ---------- */
-const TAX = {
-  2026:[[0,0],[16452,.1169],[18952,.2569],[54345,.3069],[58523,.3612],[108680,.4112],[117045,.4571],[132245,.4746],[181440,.5021],[258482,.5331]],
-  2027:[[0,0],[16879,.1169],[19549,.2569],[56055,.3069],[60044,.3612],[112105,.4112],[120088,.4571],[136410,.4746],[186157,.5021],[265203,.5331]]
+/* ---------- Données fiscales : [revenu au-dessus de, taux marginal combiné fédéral + provincial en %] ----------
+   Source : taxtips.ca (21 novembre 2026). Surtaxe de l'Ontario, abattement du Québec et récupération de l'exemption de base inclus. */
+const TAXES = {
+  QC:{2026:[[0,0],[16452,11.69],[18952,25.69],[54345,30.69],[58523,36.12],[108680,41.12],[117045,45.71],[132245,47.46],[181440,50.21],[258482,53.31]], 2027:[[0,0],[16879,11.69],[19549,25.69],[56055,30.69],[60044,36.12],[112105,41.12],[120088,45.71],[136410,47.46],[186157,50.21],[265203,53.31]]},
+  ON:{2026:[[0,0],[12989,5.05],[16452,19.05],[53891,23.15],[58523,29.65],[94907,31.48],[107785,33.89],[111814,37.91],[117045,43.41],[150000,44.97],[181440,48.26],[220000,49.82],[258482,53.53]], 2027:[[0,0],[13261,5.05],[16879,19.05],[55023,23.15],[60044,29.65],[96892,31.48],[110049,33.89],[114166,37.91],[120088,43.41],[150000,44.97],[186157,48.26],[220000,49.82],[265203,53.53]]},
+  BC:{2026:[[0,0],[13216,5.6],[16452,19.6],[50363,21.7],[58523,28.2],[100728,31],[115648,32.79],[117045,38.29],[140430,40.7],[181440,43.99],[190405,46.09],[258482,49.8],[265545,53.5]], 2027:[[0,0],[13216,5.6],[16879,19.6],[50363,21.7],[60044,28.2],[100728,31],[115648,32.79],[120088,38.29],[140430,40.7],[186157,43.99],[190405,46.09],[265203,49.8],[265545,53.5]]},
+  AB:{2026:[[0,0],[16452,14],[22769,22],[58523,28.5],[61200,30.5],[117045,36],[154259,38],[181440,41.29],[185111,42.29],[246813,43.29],[258482,47],[370220,48]], 2027:[[0,0],[16879,14],[23225,22],[60044,28.5],[62424,30.5],[120088,36],[157344,38],[186157,41.29],[188813,42.29],[251750,43.29],[265203,47],[377625,48]]},
+  SK:{2026:[[0,0],[16452,14],[20381,24.5],[54532,26.5],[58523,33],[117045,38.5],[155805,40.5],[181440,43.79],[258482,47.5]], 2027:[[0,0],[16879,14],[21411,24.5],[55950,26.5],[60044,33],[120088,38.5],[159856,40.5],[186157,43.79],[265203,47.5]]},
+  MB:{2026:[[0,0],[15780,10.8],[16452,24.8],[47000,26.75],[58523,33.25],[100000,37.9],[117045,43.4],[181440,46.69],[200000,47.54],[258482,51.25],[400000,50.4]], 2027:[[0,0],[15780,10.8],[16879,24.8],[47000,26.75],[60044,33.25],[100000,37.9],[120088,43.4],[186157,46.69],[200000,47.54],[265203,51.25],[400000,50.4]]},
+  NB:{2026:[[0,0],[13664,9.4],[16452,23.4],[52333,28],[58523,34.5],[104666,36.5],[117045,42],[181440,45.29],[193861,48.79],[258482,52.5]], 2027:[[0,0],[14019,9.4],[16879,23.4],[53693,28],[60044,34.5],[107388,36.5],[120088,42],[186157,45.29],[198902,48.79],[265203,52.5]]},
+  NS:{2026:[[0,0],[11932,8.79],[16452,22.79],[30995,28.95],[58523,35.45],[61991,37.17],[97417,38],[117045,43.5],[157124,47],[181440,50.29],[258482,54]], 2027:[[0,0],[12350,8.79],[16879,22.79],[32080,28.95],[60044,35.45],[64160,37.17],[100827,38],[120088,43.5],[162624,47],[186157,50.29],[265203,54]]},
+  PE:{2026:[[0,0],[15000,9.5],[16452,23.5],[33928,27.47],[58523,33.97],[65820,37.1],[106890,38.12],[117045,43.62],[142520,45],[181440,48.29],[200000,49.29],[258482,53]], 2027:[[0,0],[15000,9.5],[16879,23.5],[33928,27.47],[60044,33.97],[65820,37.1],[106890,38.12],[120088,43.62],[142520,45],[186157,48.29],[200000,49.29],[265203,53]]},
+  NL:{2026:[[0,0],[13094,8.7],[16452,22.7],[44678,28.5],[58523,35],[89354,36.3],[117045,41.8],[159528,43.8],[181440,47.09],[223340,49.09],[258482,52.8],[285319,53.8],[570638,54.3],[1141275,54.8]], 2027:[[0,0],[15495,8.7],[16879,22.7],[46152,28.5],[60044,35],[92303,36.3],[120088,41.8],[164792,43.8],[186157,47.09],[230710,49.09],[265203,52.8],[294734,53.8],[589469,54.3],[1178938,54.8]]},
+  YT:{2026:[[0,0],[16452,20.4],[58523,29.5],[117045,36.9],[181440,42.22],[258482,45.8],[500000,48]], 2027:[[0,0],[16879,20.4],[60044,29.5],[120088,36.9],[186157,42.22],[265203,45.8],[500000,48]]},
+  NT:{2026:[[0,0],[16452,14],[18198,19.9],[53003,22.6],[58523,29.1],[106009,32.7],[117045,38.2],[172346,40.05],[181440,43.34],[258482,47.05]], 2027:[[0,0],[16879,14],[18672,19.9],[54381,22.6],[60044,29.1],[108765,32.7],[120088,38.2],[176827,40.05],[186157,43.34],[265203,47.05]]},
+  NU:{2026:[[0,0],[16452,14],[19659,18],[55801,21],[58523,27.5],[111602,29.5],[117045,35],[181439,40.79],[258482,44.5]], 2027:[[0,0],[16879,14],[20170,18],[57252,21],[60044,27.5],[114503,29.5],[120088,35],[186156,40.79],[265203,44.5]]}
 };
-const CELI_2027 = 7500, REER_MAX_2027 = 35390, REEE_AN = 2500, REEE_SUBV = .30;
+for(const p in TAXES) for(const y in TAXES[p]) TAXES[p][y]=TAXES[p][y].map(([a,b])=>[a,b/100]);
+const CELI_2027 = 7500, REER_MAX_2027 = 35390, REEE_AN = 2500;
 
 // Palier où tombe le dernier dollar de revenu : {rate, low}
 function bracket(inc, table, k){
@@ -192,12 +212,24 @@ function loanFactor(t,T,end,rateAt,rm){
   let f = 1; for(let u=t;u<T;u++) f *= 1+(u<end ? rateAt(u) : rm); return f;
 }
 
+/* ---------- Qui place l'argent ----------
+   P.ppl : personnes comptées ([0], [1] ou [0,1]). Une personne d'un couple à comptes séparés reçoit sa part s de l'hypothèque,
+   comme un prêt distinct au même taux : les deux prêts additionnés redonnent exactement le prêt du couple. */
+const taxMoy = P => P.ppl.reduce((a,p)=>a+bracket(P.inc[p],P.tax[2026],1).rate,0)/P.ppl.length;
+function person(P,p,share0,extra){
+  const s0 = share0===undefined ? P.share0 : share0, s = p===0 ? s0 : 1-s0;
+  return Object.assign({},P,{sep:false, ppl:[p], lump:P.lumps[p], monthly:P.monthlies[p], extra, spousal:false,
+    hBal:P.hBal*s, hPay:P.hPay*s, hPrepay:P.hPrepay*s, reserve:P.reserve*s, reeeNow:P.reeeNow*s, reeeCap:P.reeeCap*s,
+    debts:P.debts.filter(d=>d.own===p)});
+}
+const views = P => P.sep ? {j:P, a:person(P,0), b:person(P,1)} : {j:P};
+
 /* ---------- Simulation mois par mois ---------- */
 // mode: 'max' ou liste de priorité ['celi','reer','hypo']
 function simulate(P, mode, o){
   o = o||{};
   const r = P.r, T = P.years*12, rm = moEff(r);
-  const tmoy = (bracket(P.inc[0],TAX[2026],1).rate + bracket(P.inc[1],TAX[2026],1).rate)/2;
+  const tmoy = taxMoy(P);
   const rn = r>0 ? r*(1-tmoy*(P.eq*.5+(1-P.eq))) : r, rnm = moEff(rn);
   // Les choix se font au rendement attendu (P.r); la croissance réelle peut différer (o.r)
   const gr = o.r!==undefined ? o.r : P.r, gm = moEff(gr), gnm = moEff(gr>0 ? gr*(1-tmoy*(P.eq*.5+(1-P.eq))) : gr);
@@ -208,13 +240,13 @@ function simulate(P, mode, o){
     debts:P.debts.map(d=>({bal:d.bal,i:d.rate/12,pay:d.pay,key:d}))};
   const celiRoom = P.celiRoom.slice(), reerRoom = P.reerRoom.slice();
   let ded=[0,0], matchLeft=[0,0], prepay=P.hPrepay, reeeLeft=P.reeeNow, y=0, spent=0;
-  const refunds = {}, flows = new Array(T+1).fill(0), log = {lump:{},monthly:{},refund:{}}, hist=[];
+  const refunds = {}, flows = new Array(T+1).fill(0), log = {lump:{},monthly:{},refund:{},freed:{}}, hist=[];
   let reserve = P.reserve, refundLump=0, reserveLump=0, reserveMonthly=0;
   const hRate = t => t<P.hRenew ? S.i1 : S.i2, hPay = t => t<=P.hRenew ? S.pay1 : S.pay2;
   const pow = (a,n)=>Math.pow(a,n);
 
   function t1(p){ return P.spousal ? Math.min(P.t1[0],P.t1[1]) : P.t1[p]; }
-  function yearTax(){ return y===0 ? [TAX[2026],1,1] : [TAX[2027],pow(1+P.infl,y-1),pow(1+P.infl,y)]; }
+  function yearTax(){ return y===0 ? [P.tax[2026],1,1] : [P.tax[2027],pow(1+P.infl,y-1),pow(1+P.infl,y)]; }
 
   // Facteurs recalculés une fois par mois
   let F = {}, Ft = -1;
@@ -237,7 +269,7 @@ function simulate(P, mode, o){
 
   function options(t){
     const L=[], [tab,k,kinc] = yearTax();
-    for(const p of [0,1]){
+    for(const p of P.ppl){
       const c = celiRoom[p] + (y===0 ? CELI_2027 : 0);
       if(c>.5) L.push({kind:'celi',key:'celi'+p,p,cap:c,f:F.celi});
       const inc = P.inc[p]*kinc-ded[p], b = bracket(inc,tab,k);
@@ -250,7 +282,7 @@ function simulate(P, mode, o){
     }
     if(s.hypo>.5 && prepay>.5) L.push({kind:'hypo',key:'hypo',cap:Math.min(prepay,s.hypo),f:F.hypo});
     s.debts.forEach((d,i)=>{ if(d.bal>.5) L.push({kind:'dette',key:'dette'+i,i,cap:d.bal,f:F.debt[i]}); });
-    if(reeeLeft>.5) L.push({kind:'reee',key:'reee',cap:reeeLeft,f:(1+REEE_SUBV)*F.celi});
+    if(reeeLeft>.5) L.push({kind:'reee',key:'reee',cap:reeeLeft,f:(1+P.subv)*F.celi});
     L.push({kind:'autre',key:'autre',cap:Infinity,f:F.autre});
     return L;
   }
@@ -280,7 +312,7 @@ function simulate(P, mode, o){
       }
       else if(best.kind==='hypo'){ s.hypo-=x; prepay-=x; Ft=-1; }
       else if(best.kind==='dette'){ s.debts[best.i].bal-=x; Ft=-1; }
-      else if(best.kind==='reee'){ s.reee+=x*(1+REEE_SUBV); reeeLeft-=x; }
+      else if(best.kind==='reee'){ s.reee+=x*(1+P.subv); reeeLeft-=x; }
       else s.autre+=x;
     }
   }
@@ -299,7 +331,7 @@ function simulate(P, mode, o){
       y++; ded=[0,0]; matchLeft=P.matchMax.slice(); prepay=P.hPrepay;
       reeeLeft = y<=P.reeeYears ? P.reeeCap : 0;
       const g=pow(1+P.infl,y-1);
-      for(const p of [0,1]){
+      for(const p of P.ppl){
         celiRoom[p]+=Math.round(CELI_2027*g/500)*500;
         const auto=Math.min(.18*P.inc[p]*pow(1+P.infl,y-1),REER_MAX_2027*g);
         reerRoom[p]+=P.reerNew[p]===null ? auto : P.reerNew[p]*g;
@@ -316,9 +348,10 @@ function simulate(P, mode, o){
     s.debts.forEach((d,i)=>{ const owe=d.bal*(1+d.i), paid=Math.min(owe,d.pay); d.bal=owe-paid; freed+=Math.max(0,baseDebt(i,t)-paid); });
     if(t===P.hRenew) prepay=Infinity;          // au renouvellement : remboursement sans pénalité
     if((t-1)%12===0 && s.autre>0){ const c=s.autre; s.autre=0; Ft=-1; alloc(c,t,'transfer'); }
-    if(freed>0) alloc(freed,t,'freed');
-    if(!zero && P.monthly>0){
-      let c=P.monthly; const q=Math.min(c,reserve); c-=q; reserve-=q; if(t<=12) reserveMonthly+=q;
+    if(freed>0) alloc(freed,t,t<=12?'freed':'later');
+    const inflow = Math.max(0,P.monthly+(P.extra ? P.extra[t] : 0));
+    if(!zero && inflow>0){
+      let c=inflow; const q=Math.min(c,reserve); c-=q; reserve-=q; if(t<=12) reserveMonthly+=q;
       flows[t]+=c; alloc(c,t,t<=12?'monthly':'later');
     }
     if(refunds[t]){ const c=refunds[t]; delete refunds[t]; if(P.refundSpent) spent+=c; else alloc(c,t,t<=12?'refund':'later'); }
@@ -345,18 +378,39 @@ function irr(flows,fv){
   for(let k=0;k<70;k++){const m=(a+b)/2; f(m)>0?b=m:a=m;} return Math.pow(1+(a+b)/2,12)-1;
 }
 
-const STRATS = [['celi','CELI en priorité',['celi','reer','hypo']],['reer','REER en priorité',['reer','celi','hypo']],['hypo','Hypothèque en priorité',['hypo','celi','reer']]];
+const STRATS = [['celi',['celi','reer','hypo']],['reer',['reer','celi','hypo']],['hypo',['hypo','celi','reer']]];
+const gainOf=(P,mode,r)=>simulate(P,mode,{r}).W-simulate(P,'max',{r,zero:true}).W;
+// Meilleure répartition pour un portefeuille
+function bestMode(P){
+  let best=null;
+  for(const mode of ['max',...STRATS.map(x=>x[1])]){ const sim=simulate(P,mode); if(!best||sim.W>best.sim.W) best={mode,sim}; }
+  return best;
+}
+// Chaque ligne : parts = [[portefeuille, mode]], soit un seul portefeuille, soit un par personne
 function compare(P){
-  const rs=[P.r-.02,P.r,P.r+.02];
-  const gain=(mode,r)=>simulate(P,mode,{r}).W-simulate(P,'max',{r,zero:true}).W;
-  const list=STRATS.map(([id,name,m])=>({id,name,mode:m}));
-  const cand=[{id:'max',name:'Répartition calculée',mode:'max'},...list];
-  for(const c of cand){ c.sim=simulate(P,c.mode); }
-  let best=cand[0]; for(const c of cand) if(c.sim.W>best.sim.W) best=c;
-  const plan={id:'plan',name:'Répartition calculée',mode:best.mode,sim:best.sim};
-  const all=[plan,...list.map(c=>c)];
-  for(const c of all){ c.g=rs.map(r=>gain(c.mode,r)); c.irr=irr(c.sim.flows,c.g[1]); }
+  const rs=[P.r-.02,P.r,P.r+.02], V=views(P), K=P.sep?['a','b']:['j'];
+  const line=(id,parts)=>{
+    const sims=parts.map(([k,m])=>simulate(V[k],m)), gp=parts.map(([k,m])=>rs.map(r=>gainOf(V[k],m,r)));
+    const flows=sims[0].flows.map((_,t)=>sims.reduce((a,x)=>a+x.flows[t],0)), g=rs.map((_,i)=>gp.reduce((a,x)=>a+x[i],0));
+    return {id,parts,sims,sim:sims[0],gp,g,irr:irr(flows,g[1])};
+  };
+  const all=[line('plan',K.map(k=>[k,bestMode(V[k]).mode])),...STRATS.map(([id,m])=>line(id,K.map(k=>[k,m])))];
+  if(P.sep){ // argent combiné : au pire, le couple peut toujours faire comme avec des comptes séparés
+    let j=line('joint',[['j',bestMode(P).mode]]); const p=all[0];
+    if(j.g[1]<p.g[1]) j=Object.assign(j,{parts:p.parts,g:p.g,gp:p.gp,irr:p.irr,sims:p.sims,same:true});
+    all.push(j);
+  }
   return all;
+}
+// Épargne de chacun selon la façon de partager le versement ; le budget total de chaque personne reste le même
+function splitCase(P,s0){
+  const S=schedule(P), due=baseline(P.hBal,t=>t<P.hRenew?S.i1:S.i2,t=>t<=P.hRenew?S.pay1:S.pay2,P.years*12);
+  return [0,1].map(p=>{
+    const now=p?1-P.share0:P.share0, then=p?1-s0:s0, left=P.monthlies[p]+(now-then)*P.hPay;
+    if(left<-.5) return {pay:then*P.hPay,short:-left};
+    const V=person(P,p,s0,due.map(x=>(now-then)*x));
+    return {pay:then*P.hPay,left:Math.max(0,left),g:gainOf(V,bestMode(V).mode,P.r)};
+  });
 }
 
 /* ---------- Analyse stochastique (Monte-Carlo) ---------- */
@@ -374,35 +428,37 @@ function draw(P,n,on){
   for(let t=1;t<=T;t++){ const z=n(); path[t]=Math.exp(mu+(on.ret?sd*z:0))-1; }
   const a=n(), b=n(), c=n();
   const Q=Object.assign({},P,{hRate2:on.rate?Math.max(.005,P.hRate2+P.sdRate*a):P.hRate2, infl:on.infl?Math.max(0,P.infl+P.sdInfl*c):P.infl});
-  const t1=P.retInc.map(x=>bracket(Math.max(0,x*(on.tax?1+P.sdTax*b:1)),TAX[2026],1).rate);
+  const t1=P.retInc.map(x=>bracket(Math.max(0,x*(on.tax?1+P.sdTax*b:1)),P.tax[2026],1).rate);
   return {Q,o:{path,rate2:P.hRate2,t1}};
 }
 const quant=(v,q)=>{ const i=(v.length-1)*q, k=Math.floor(i); return v[k]+(v[Math.min(k+1,v.length-1)]-v[k])*(i-k); };
 // Générateur : rend la main régulièrement pour que la page reste fluide
 function* monteCarlo(P,all,real){
-  const strat=all.map(c=>({id:c.id,name:c.name,mode:c.mode,v:[]})), hypo=P.hBal>0;
+  const strat=all.map(c=>({id:c.id,parts:c.parts,v:[]})), hypo=P.hBal>0;
   // Écart étudié : la meilleure stratégie de placement contre l'hypothèque (ou REER contre CELI sans hypothèque)
   const by=id=>strat.find(x=>x.id===id), det=id=>all.find(x=>x.id===id).g[1];
   const A=hypo?(det('reer')>=det('celi')?by('reer'):by('celi')):by('reer'), B=hypo?by('hypo'):by('celi');
+  const worth=(V,parts,o)=>parts.reduce((a,[k,m])=>a+simulate(V[k],m,o).W,0);
   const defl=Q=>real?Math.pow(1+Q.infl,P.years):1, total=MC_N+MC_SENS*4; let done=0;
   const n=mirrored(20261210);
   for(let i=0;i<MC_N;i++){
     n.next(); const d=draw(P,n.n,{ret:1,rate:1,tax:1,infl:1}), z=simulate(d.Q,'max',Object.assign({zero:true},d.o)).W, f=defl(d.Q);
-    const seen=new Map();
-    for(const x of strat){ const k=String(x.mode); if(!seen.has(k)) seen.set(k,(simulate(d.Q,x.mode,d.o).W-z)/f); x.v.push(seen.get(k)); }
+    const V=views(d.Q), seen=new Map();
+    for(const x of strat){ const k=JSON.stringify(x.parts); if(!seen.has(k)) seen.set(k,(worth(V,x.parts,d.o)-z)/f); x.v.push(seen.get(k)); }
     yield ++done/total;
   }
   const wins=(x,y)=>x.v.reduce((a,v,i)=>a+(v>y.v[i]+1),0)/MC_N;
   const gap=A.v.map((v,i)=>v-B.v[i]).sort((a,b)=>a-b);
-  const out={hypo,A:A.name,B:B.name,Aid:A.id,Bid:B.id,win:wins(A,B),gap:[quant(gap,.1),quant(gap,.5),quant(gap,.9)],
-    rows:strat.map(x=>({id:x.id,name:x.name,win:wins(x,B)})),factors:[]};
+  const out={hypo,Aid:A.id,Bid:B.id,win:wins(A,B),gap:[quant(gap,.1),quant(gap,.5),quant(gap,.9)],
+    rows:strat.map(x=>({id:x.id,win:wins(x,B)})),factors:[]};
   strat.forEach((x,i)=>{ const v=x.v.slice().sort((a,b)=>a-b); out.rows[i].q=[.1,.5,.9].map(q=>quant(v,q)); });
+  const J=by('joint'); if(J) out.joint=wins(J,by('plan'));
   // Sensibilité : un seul facteur varie à la fois, les autres restent à leur valeur attendue
-  for(const [k,name] of [['ret','Rendement des placements'],['rate','Taux au renouvellement'],['tax','Revenu au retrait du REER'],['infl','Inflation']]){
+  for(const k of ['ret','rate','tax','infl']){
     if(k==='rate'&&!hypo){ done+=MC_SENS; continue; }
     const m=mirrored(77), v=[];
-    for(let i=0;i<MC_SENS;i++){ m.next(); const d=draw(P,m.n,{[k]:1}); v.push((simulate(d.Q,A.mode,d.o).W-simulate(d.Q,B.mode,d.o).W)/defl(d.Q)); yield ++done/total; }
-    v.sort((a,b)=>a-b); out.factors.push({k,name,lo:quant(v,.1),hi:quant(v,.9)});
+    for(let i=0;i<MC_SENS;i++){ m.next(); const d=draw(P,m.n,{[k]:1}); const V=views(d.Q); v.push((worth(V,A.parts,d.o)-worth(V,B.parts,d.o))/defl(d.Q)); yield ++done/total; }
+    v.sort((a,b)=>a-b); out.factors.push({k,lo:quant(v,.1),hi:quant(v,.9)});
   }
   out.factors.sort((a,b)=>(b.hi-b.lo)-(a.hi-a.lo));
   return out;
@@ -416,11 +472,11 @@ function perDollar(P,r){
   out.hypo=P.hBal>0?loanFactor(0,T,S.end,rate,rm):null;
   const late=Math.min(4,T);
   const fr=P.refundSpent?0:Math.max(Math.pow(1+rm,T-late),P.hBal>0&&P.hPrepay>0?loanFactor(late,T,S.end,rate,rm):0);
-  out.reer=[0,1].map(p=>{const b=bracket(P.inc[p],TAX[2026],1).rate; if(!b) return null; const t0=b+P.acc, t1=P.spousal?Math.min(...P.t1):P.t1[p]; return G*(1-t1)+t0*fr;});
-  out.match=[0,1].map(p=>{const b=bracket(P.inc[p],TAX[2026],1).rate; if(!b||!P.match[p]||!P.matchMax[p]) return null; const t0=b+P.acc, t1=P.spousal?Math.min(...P.t1):P.t1[p]; return (1+P.match[p])*G*(1-t1)+t0*fr;});
-  out.reee=P.reeeNow>0||P.reeeYears>0&&P.reeeCap>0?(1+REEE_SUBV)*G:null;
+  out.reer=[0,1].map(p=>{if(!P.ppl.includes(p)) return null; const b=bracket(P.inc[p],P.tax[2026],1).rate; if(!b) return null; const t0=b+P.acc, t1=P.spousal?Math.min(...P.t1):P.t1[p]; return G*(1-t1)+t0*fr;});
+  out.match=[0,1].map(p=>{if(!P.ppl.includes(p)) return null; const b=bracket(P.inc[p],P.tax[2026],1).rate; if(!b||!P.match[p]||!P.matchMax[p]) return null; const t0=b+P.acc, t1=P.spousal?Math.min(...P.t1):P.t1[p]; return (1+P.match[p])*G*(1-t1)+t0*fr;});
+  out.reee=P.reeeNow>0||P.reeeYears>0&&P.reeeCap>0?(1+P.subv)*G:null;
   out.debts=P.debts.map(d=>d.bal>0?loanFactor(0,T,Math.ceil(nper(d.bal,d.rate/12,d.pay)),()=>d.rate/12,rm):null);
-  const tm=(bracket(P.inc[0],TAX[2026],1).rate+bracket(P.inc[1],TAX[2026],1).rate)/2;
+  const tm=taxMoy(P);
   out.autre=Math.pow(1+(r>0?r*(1-tm*(P.eq*.5+(1-P.eq))):r),P.years);
   return out;
 }
@@ -429,34 +485,53 @@ function breakeven(f){ let a=-.02,b=.2; if(f(a)*f(b)>0) return null; for(let i=0
 
 <script id="ui">
 "use strict";
+/* ---------- Langue : ?lang=en ou ?lang=fr, sinon le dernier choix, sinon la langue du navigateur ---------- */
+const LKEY='calc-placement-langue';
+let LANG=(()=>{ const ok=x=>x==='fr'||x==='en'; const u=new URLSearchParams(location.search).get('lang'); if(ok(u)) return u;
+  try{ const m=localStorage.getItem(LKEY); if(ok(m)) return m; }catch(e){} return /^fr/i.test(navigator.language||'fr')?'fr':'en'; })();
+const T=(fr,en)=>LANG==='en'?en:fr;
+const PROVS={QC:['Québec','Quebec'],ON:['Ontario','Ontario'],BC:['Colombie-Britannique','British Columbia'],AB:['Alberta','Alberta'],SK:['Saskatchewan','Saskatchewan'],MB:['Manitoba','Manitoba'],NB:['Nouveau-Brunswick','New Brunswick'],NS:['Nouvelle-Écosse','Nova Scotia'],PE:['Île-du-Prince-Édouard','Prince Edward Island'],NL:['Terre-Neuve-et-Labrador','Newfoundland and Labrador'],YT:['Yukon','Yukon'],NT:['Territoires du Nord-Ouest','Northwest Territories'],NU:['Nunavut','Nunavut']};
+const provName=k=>T(...PROVS[k]);
+let mcRun=0, mcLast='';
 const DEF = {
+  prov:'QC', who:'pair',
+  lump0:12000, lump1:8000, monthly0:600, monthly1:400, split:'half', share0:50,
   lump:20000, monthly:1000, years:20, n0:'Personne 1', n1:'Personne 2',
   inc0:95000, inc1:70000, ret0:55000, ret1:50000, celi0:25000, celi1:15000, reer0:30000, reer1:20000, new0:'', new1:'',
   spousal:false, refundSpent:false,
   hBal:320000, hRate:4.9, hPay:2150, hRenew:18, hRate2:4.4, hPrepay:40000,
   matchOn:true, mr0:100, mr1:0, mm0:3000, mm1:0,
   kidsOn:false, kids:1, reeeNow:2500, reeeYears:10, acc:'',
-  debtsOn:false, debts:[{name:'Carte de crédit',bal:3000,rate:20.99,pay:150}],
+  debtsOn:false, debts:[{name:'Carte de crédit',bal:3000,rate:20.99,pay:150,own:0}],
   reserveOn:false, reserve:10000,
   profile:'equilibre', ret:5.1, fees:0.5, infl:2.1, real:true,
   vol:10, sdRate:1, sdTax:15, sdInfl:0.5, touched:false
 };
-const PROFILES={prudent:['Prudent (30 % actions)',.3,4.2,6.5],equilibre:['Équilibré (60 % actions)',.6,5.1,10],croissance:['Croissance (80 % actions)',.8,5.8,13],actions:['Actions (100 %)',1,6.4,16],garanti:['Épargne garantie (CPG, 0 % actions)',0,2.4,0.5]};
+// [part d'actions, rendement avant frais, volatilité]
+const PROFILES={prudent:[.3,4.2,6.5],equilibre:[.6,5.1,10],croissance:[.8,5.8,13],actions:[1,6.4,16],garanti:[0,2.4,0.5]};
+const profName=k=>({prudent:T('Prudent (30 % actions)','Conservative (30% stocks)'),equilibre:T('Équilibré (60 % actions)','Balanced (60% stocks)'),croissance:T('Croissance (80 % actions)','Growth (80% stocks)'),actions:T('Actions (100 %)','Stocks (100%)'),garanti:T('Épargne garantie (CPG, 0 % actions)','Guaranteed savings (GICs, 0% stocks)')})[k];
 const KEY='calc-placement-v1';
-function fresh(){return JSON.parse(JSON.stringify(DEF));}
+// Noms d'exemple : traduits tant que la personne ne les a pas changés
+const SAMPLES=[['Personne 1','Person 1'],['Personne 2','Person 2'],['Carte de crédit','Credit card'],['Autre dette','Other debt']];
+const swap=v=>{ const p=SAMPLES.find(p=>p.includes(v)); return p?T(...p):v; };
+function relabel(d){ d.n0=swap(d.n0); d.n1=swap(d.n1); d.debts.forEach(q=>q.name=swap(q.name)); return d; }
+function fresh(){ const d=JSON.parse(JSON.stringify(DEF)); if(LANG==='en') d.prov='ON'; return relabel(d); }
 // N'accepte que les champs connus, du bon type
 function clean(x){
   const d=fresh(); if(!x||typeof x!=='object') return d;
   const num=v=>typeof v==='number'&&isFinite(v)&&v>=0, str=v=>String(v).slice(0,60);
   for(const k in DEF){ const v=x[k];
-    if(k==='debts'){ if(Array.isArray(v)) d.debts=v.slice(0,30).filter(q=>q&&num(q.bal)&&num(q.rate)&&num(q.pay)).map(q=>({name:str(q.name),bal:q.bal,rate:q.rate,pay:q.pay})); }
+    if(k==='debts'){ if(Array.isArray(v)) d.debts=v.slice(0,30).filter(q=>q&&num(q.bal)&&num(q.rate)&&num(q.pay)).map(q=>({name:str(q.name),bal:q.bal,rate:q.rate,pay:q.pay,own:q.own===1?1:0})); }
+    else if(k==='prov') d.prov=Object.prototype.hasOwnProperty.call(PROVS,v)?v:'QC';   // sauvegarde d'avant les autres provinces : Québec
+    else if(k==='who'){ if(['solo','pair','sep'].includes(v)) d.who=v; }
+    else if(k==='split'){ if(['half','income','custom'].includes(v)) d.split=v; }
     else if(k==='profile'){ if(Object.prototype.hasOwnProperty.call(PROFILES,v)) d[k]=v; }
     else if(typeof DEF[k]==='boolean'){ if(typeof v==='boolean') d[k]=v; }
     else if(k==='n0'||k==='n1'){ if(typeof v==='string') d[k]=str(v); }
     else if(num(v)||(v===''&&DEF[k]==='')) d[k]=v;
   }
-  if(!num(x.vol)) d.vol=PROFILES[d.profile][3];   // sauvegarde d'avant l'analyse stochastique
-  return d;
+  if(!num(x.vol)) d.vol=PROFILES[d.profile][2];   // sauvegarde d'avant l'analyse stochastique
+  return relabel(d);
 }
 const store={get:k=>{try{return localStorage.getItem(k);}catch(e){return null;}},set:(k,v)=>{try{localStorage.setItem(k,v);return true;}catch(e){return false;}},del:k=>{try{localStorage.removeItem(k);}catch(e){}}};
 
@@ -503,22 +578,22 @@ function vaultUI(){
   const has=!!store.get(VAULT), el=document.getElementById('vault');
   const btn=(a,t,m)=>`<button type="button" data-v="${a}"${m?' class="main"':''}>${t}</button>`;
   const key=session?(failed?'fail':'on'):(has?'locked':store.get(KEY)?'old':'off');
-  if(el.dataset.state===key) return; el.dataset.state=key;
-  const msg={on:'Sauvegarde chiffrée active. Chaque changement est enregistré automatiquement.',
-    fail:'Ce navigateur refuse d\'enregistrer. Téléchargez une copie chiffrée pour ne pas perdre vos chiffres.',
-    locked:'Une sauvegarde chiffrée existe sur ce navigateur. Les chiffres affichés ici n\'en font pas partie.',
-    old:'Vos chiffres sont enregistrés sans chiffrement dans ce navigateur. Sauvegardez avec un mot de passe pour effacer cette copie.',
-    off:'Rien n\'est enregistré pour l\'instant. Sauvegardez pour retrouver vos chiffres plus tard.'}[key];
-  el.innerHTML=`<p role="status">${msg}</p><div>`+(session?btn('export','Télécharger une copie')+btn('lock','Verrouiller')+btn('import','Ouvrir un fichier')
-    :(has?btn('unlock','Déverrouiller',1)+btn('create','Nouvelle sauvegarde'):btn('create','Sauvegarder',1))+btn('import','Ouvrir un fichier'))+`</div>`;
+  if(el.dataset.state===key+LANG) return; el.dataset.state=key+LANG;
+  const msg={on:T('Sauvegarde chiffrée active. Chaque changement est enregistré automatiquement.','Encrypted save is on. Every change is saved automatically.'),
+    fail:T('Ce navigateur refuse d\'enregistrer. Téléchargez une copie chiffrée pour ne pas perdre vos chiffres.','This browser will not save. Download an encrypted copy so you don\'t lose your numbers.'),
+    locked:T('Une sauvegarde chiffrée existe sur ce navigateur. Les chiffres affichés ici n\'en font pas partie.','There is an encrypted save in this browser. The numbers shown here are not part of it.'),
+    old:T('Vos chiffres sont enregistrés sans chiffrement dans ce navigateur. Sauvegardez avec un mot de passe pour effacer cette copie.','Your numbers are stored unencrypted in this browser. Save with a password to erase that copy.'),
+    off:T('Rien n\'est enregistré pour l\'instant. Sauvegardez pour retrouver vos chiffres plus tard.','Nothing is saved yet. Save to find your numbers again later.')}[key];
+  el.innerHTML=`<p role="status">${msg}</p><div>`+(session?btn('export',T('Télécharger une copie','Download a copy'))+btn('lock',T('Verrouiller','Lock'))+btn('import',T('Ouvrir un fichier','Open a file'))
+    :(has?btn('unlock',T('Déverrouiller','Unlock'),1)+btn('create',T('Nouvelle sauvegarde','New save')):btn('create',T('Sauvegarder','Save'),1))+btn('import',T('Ouvrir un fichier','Open a file')))+`</div>`;
 }
 
 const $=id=>document.getElementById(id), dlg=$('dlg');
 let onOk=null, busy=false;
 function ask(o){
-  $('dlgT').textContent=o.title; $('dlgP').textContent=o.text; $('l1').querySelector('span').textContent=o.label||'Mot de passe';
+  $('dlgT').textContent=o.title; $('dlgP').textContent=o.text; $('l1').querySelector('span').textContent=o.label||T('Mot de passe','Password');
   $('pw1').autocomplete=o.confirm?'new-password':'current-password'; $('l2').hidden=!o.confirm;
-  $('pw1').value=$('pw2').value=''; $('dlgE').textContent=''; $('dlgOk').textContent=o.ok; $('dlgNo').textContent=o.no||'Annuler';
+  $('pw1').value=$('pw2').value=''; $('dlgE').textContent=''; $('dlgOk').textContent=o.ok; $('dlgNo').textContent=o.no||T('Annuler','Cancel');
   onOk=o.run; if(!dlg.open) dlg.showModal(); $('pw1').focus();
 }
 function closeDlg(){ $('pw1').value=$('pw2').value=''; onOk=null; if(dlg.open) dlg.close(); }
@@ -527,26 +602,26 @@ dlg.addEventListener('close',()=>{ $('pw1').value=$('pw2').value=''; });
 $('dlgNo').addEventListener('click',()=>{ if(!busy) closeDlg(); });
 $('dlgForm').addEventListener('submit',async e=>{
   e.preventDefault(); if(busy||!onOk) return;
-  if(!window.crypto||!crypto.subtle){ $('dlgE').textContent='Ce navigateur ne permet pas le chiffrement sur cette page. Ouvrez le fichier dans une version récente de Safari, Chrome, Edge ou Firefox.'; return; }
+  if(!window.crypto||!crypto.subtle){ $('dlgE').textContent=T('Ce navigateur ne permet pas le chiffrement sur cette page. Ouvrez le fichier dans une version récente de Safari, Chrome, Edge ou Firefox.','This browser does not allow encryption on this page. Open the file in a recent version of Safari, Chrome, Edge or Firefox.'); return; }
   busy=true; $('dlgOk').disabled=true; $('dlgE').textContent='';
-  let err; try{ err=await onOk($('pw1').value,$('pw2').value); }catch(x){ err='Mot de passe incorrect, ou sauvegarde endommagée.'; }
+  let err; try{ err=await onOk($('pw1').value,$('pw2').value); }catch(x){ err=T('Mot de passe incorrect, ou sauvegarde endommagée.','Wrong password, or damaged save.'); }
   busy=false; $('dlgOk').disabled=false;
   if(err){ $('dlgE').textContent=err; $('pw1').select(); } else closeDlg();
 });
-function adopt(u){ session=u.sess; D=u.data; failed=false; dirty=false; form(); render(); vaultUI(); }
+function adopt(u){ mcLast=''; session=u.sess; D=u.data; failed=false; dirty=false; form(); render(); vaultUI(); }
 function askUnlock(){
-  ask({title:'Déverrouiller vos chiffres',text:'Entrez le mot de passe choisi lors de la sauvegarde.',ok:'Déverrouiller',no:'Continuer sans ouvrir',run:async pw=>{
-    const box=readBox(store.get(VAULT)); if(!box) return 'La sauvegarde de ce navigateur est illisible. Ouvrez plutôt votre copie téléchargée.';
+  ask({title:T('Déverrouiller vos chiffres','Unlock your numbers'),text:T('Entrez le mot de passe choisi lors de la sauvegarde.','Enter the password you chose when saving.'),ok:T('Déverrouiller','Unlock'),no:T('Continuer sans ouvrir','Continue without opening'),run:async pw=>{
+    const box=readBox(store.get(VAULT)); if(!box) return T('La sauvegarde de ce navigateur est illisible. Ouvrez plutôt votre copie téléchargée.','The save in this browser cannot be read. Open your downloaded copy instead.');
     adopt(await unseal(box,pw)); store.del(KEY); vaultUI();
   }});
 }
 function askCreate(){
   const has=!!store.get(VAULT);
-  ask({title:has?'Remplacer la sauvegarde':'Protéger vos chiffres',confirm:true,ok:has?'Remplacer et chiffrer':'Chiffrer et sauvegarder',label:`Mot de passe (au moins ${MINPW} caractères)`,
-    text:(has?'La sauvegarde existante sera effacée et remplacée par les chiffres affichés. ':'')+'Une phrase de quatre ou cinq mots au hasard est un bon choix. Gardez-la dans un gestionnaire de mots de passe : personne ne peut la récupérer si vous l\'oubliez.',
+  ask({title:has?T('Remplacer la sauvegarde','Replace the save'):T('Protéger vos chiffres','Protect your numbers'),confirm:true,ok:has?T('Remplacer et chiffrer','Replace and encrypt'):T('Chiffrer et sauvegarder','Encrypt and save'),label:T(`Mot de passe (au moins ${MINPW} caractères)`,`Password (at least ${MINPW} characters)`),
+    text:(has?T('La sauvegarde existante sera effacée et remplacée par les chiffres affichés. ','The existing save will be erased and replaced with the numbers shown. '):'')+T('Une phrase de quatre ou cinq mots au hasard est un bon choix. Gardez-la dans un gestionnaire de mots de passe : personne ne peut la récupérer si vous l\'oubliez.','A phrase of four or five random words is a good choice. Keep it in a password manager: nobody can recover it if you forget it.'),
     run:async(a,b)=>{
-      if(a.length<MINPW) return `Utilisez au moins ${MINPW} caractères.`;
-      if(a!==b) return 'Les deux mots de passe sont différents.';
+      if(a.length<MINPW) return T(`Utilisez au moins ${MINPW} caractères.`,`Use at least ${MINPW} characters.`);
+      if(a!==b) return T('Les deux mots de passe sont différents.','The two passwords are different.');
       const salt=crypto.getRandomValues(new Uint8Array(16)); D.touched=true;
       session={key:await derive(a,salt,ITER),salt,iter:ITER};
       const ok=await save(); if(ok) store.del(KEY);   // la copie en clair disparaît seulement après une sauvegarde réussie
@@ -555,82 +630,105 @@ function askCreate(){
 }
 async function lock(){
   const ok=await save();
-  if(!ok&&!confirm('Vos derniers changements n\'ont pas pu être enregistrés. Verrouiller quand même et les perdre ?')) return;
+  if(!ok&&!confirm(T('Vos derniers changements n\'ont pas pu être enregistrés. Verrouiller quand même et les perdre ?','Your latest changes could not be saved. Lock anyway and lose them?'))) return;
   session=null; D=fresh(); dirty=false; mcLast=''; form(); render(); vaultUI(); askUnlock();
 }
 async function exportFile(){
   const text=await seal(session,D), a=document.createElement('a'), u=URL.createObjectURL(new Blob([text],{type:'application/json'}));
-  a.href=u; a.download='calculatrice-sauvegarde-chiffree.json'; document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),10000);
+  a.href=u; a.download=T('calculatrice-sauvegarde-chiffree.json','calculator-encrypted-save.json'); document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 function openText(text){
-  const box=readBox(text); if(!box){ alert('Ce fichier n\'est pas une sauvegarde de cette calculatrice.'); return; }
-  ask({title:'Ouvrir la copie chiffrée',text:'Les chiffres du fichier remplaceront ceux affichés'+(store.get(VAULT)?' et la sauvegarde de ce navigateur.':'.'),ok:'Ouvrir',label:'Mot de passe du fichier',run:async pw=>{
+  const box=readBox(text); if(!box){ alert(T('Ce fichier n\'est pas une sauvegarde de cette calculatrice.','This file is not a save from this calculator.')); return; }
+  ask({title:T('Ouvrir la copie chiffrée','Open the encrypted copy'),text:T('Les chiffres du fichier remplaceront ceux affichés','The numbers in the file will replace the ones shown')+(store.get(VAULT)?T(' et la sauvegarde de ce navigateur.',' and the save in this browser.'):'.'),ok:T('Ouvrir','Open'),label:T('Mot de passe du fichier','File password'),run:async pw=>{
     adopt(await unseal(box,pw)); if(await save()) store.del(KEY); $('vault').dataset.state=''; vaultUI();
   }});
 }
 $('vault').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) return; ({create:askCreate,unlock:askUnlock,lock,export:exportFile,import:()=>$('file').click()})[v](); });
-$('file').addEventListener('change',async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return; if(f.size>1e6){ alert('Ce fichier n\'est pas une sauvegarde de cette calculatrice.'); return; } openText(await f.text()); });
+$('file').addEventListener('change',async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return; if(f.size>1e6){ alert(T('Ce fichier n\'est pas une sauvegarde de cette calculatrice.','This file is not a save from this calculator.')); return; } openText(await f.text()); });
 
-const nf=(n,d)=>new Intl.NumberFormat('fr-CA',{minimumFractionDigits:d||0,maximumFractionDigits:d||0}).format(n);
-const money=n=>nf(Math.round(n)===0?0:Math.round(n))+' $';
-const pct=(x,d)=>nf(x*100,d===undefined?1:d)+' %';
+const loc=()=>LANG==='en'?'en-CA':'fr-CA';
+const nf=(n,d)=>new Intl.NumberFormat(loc(),{minimumFractionDigits:d||0,maximumFractionDigits:d||0}).format(n);
+const money=n=>{ const r=Math.round(n)||0; return LANG==='en'?(r<0?'-$':'$')+nf(Math.abs(r)):nf(r)+' $'; };
+const pct=(x,d)=>nf(x*100,d===undefined?1:d)+T(' %','%');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function parse(v){ const t=String(v).replace(/[\s  $%]/g,'').replace(',','.'); return t===''?NaN:Number(t); }
+const quote=s=>T(`« ${s} »`,`“${s}”`);
+function parse(v){ const t=String(v).replace(/[\s$%]/g,''), u=LANG==='en'?t.replace(/,/g,''):t.replace(',','.'); return u===''?NaN:Number(u); }
+const sname=id=>({plan:T('Répartition calculée','Calculated mix'),celi:T('CELI en priorité','TFSA first'),reer:T('REER en priorité','RRSP first'),hypo:T('Hypothèque en priorité','Mortgage first'),joint:T('Argent combiné','Combined money')})[id];
+const fname=k=>({ret:T('Rendement des placements','Investment returns'),rate:T('Taux au renouvellement','Renewal rate'),tax:T('Revenu au retrait du REER','Income at RRSP withdrawal'),infl:T('Inflation','Inflation')})[k];
 
 /* ---------- Formulaire ---------- */
-const show=v=>v===''||v===null?'':new Intl.NumberFormat('fr-CA',{maximumFractionDigits:2}).format(v);
-// Espaces insécables devant la ponctuation et les unités
-const typo=h=>h.replace(/ ([:?»%$](?=[\s<.,)]|$))/g,'\u00a0$1').replace(/« /g,'«\u00a0');
-const inp=(k,u,aria,ph)=>`<div class="unit${u.length>1?' long':''}"><input type="text" inputmode="decimal" id="${k}" data-k="${k}" value="${show(D[k])}"${aria?` aria-label="${esc(aria)}"`:''}${ph?` placeholder="${ph}"`:''}><span>${u}</span></div>`;
+const show=v=>v===''||v===null?'':new Intl.NumberFormat(loc(),{maximumFractionDigits:2}).format(v);
+// Espaces insécables devant la ponctuation et les unités (français seulement)
+const typo=h=>LANG==='en'?h:h.replace(/ ([:?»%$](?=[\s<.,)]|$))/g,' $1').replace(/« /g,'« ');
+const inp=(k,u,aria,ph)=>`<div class="unit${u.length>1?' long':''}${u==='$'&&LANG==='en'?' pre':''}"><input type="text" inputmode="decimal" id="${k}" data-k="${k}" value="${show(D[k])}"${aria?` aria-label="${esc(aria)}"`:''}${ph?` placeholder="${ph}"`:''}><span>${u}</span></div>`;
 const row=(k,l,u,h,ph)=>`<div class="row"><label for="${k}">${l}</label>${inp(k,u,'',ph)}${h?`<small>${h}</small>`:''}</div>`;
-const pair=(a,l,u,h,ph)=>`<div class="row pair"><span class="lab">${l}</span>${inp(a+'0',u,l+', '+D.n0,ph)}${inp(a+'1',u,l+', '+D.n1,ph)}${h?`<small>${h}</small>`:''}</div>`;
+const solo=()=>D.who==='solo', sepa=()=>D.who==='sep';
+const pair=(a,l,u,h,ph)=>solo()?row(a+'0',l,u,h,ph):`<div class="row pair"><span class="lab">${l}</span>${inp(a+'0',u,l+', '+D.n0,ph)}${inp(a+'1',u,l+', '+D.n1,ph)}${h?`<small>${h}</small>`:''}</div>`;
 const chk=(k,l)=>`<label class="check"><input type="checkbox" data-c="${k}" ${D[k]?'checked':''}><span>${l}</span></label>`;
 const OPEN={g1:true,g2:true,g3:true,g4:true,g5:false,g6:false};
 const grp=(id,t,b)=>`<details class="group" id="${id}" ${OPEN[id]?'open':''}><summary>${t}</summary><div class="body">${b}</div></details>`;
 
+const sel=(id,l,opts,v,h)=>`<div class="row one"><label for="${id}">${l}</label><select id="${id}">${opts.map(([k,t])=>`<option value="${k}" ${k===v?'selected':''}>${t}</option>`).join('')}</select>${h?`<small${id==='split'?' id="splitNote"':''}>${h}</small>`:''}</div>`;
+const heads=()=>`<div class="names"><span></span><b data-nm="0">${esc(nm(0))}</b><b data-nm="1">${esc(nm(1))}</b></div>`;
+// Passe de l'argent combiné aux comptes séparés sans changer le total, et l'inverse
+function setWho(v){
+  if(v==='sep'&&D.who!=='sep') for(const k of ['lump','monthly']){ const t=D[k+0]+D[k+1]; if(t!==D[k]){ const a=t>0?Math.round(D[k]*D[k+0]/t):Math.round(D[k]/2); D[k+0]=a; D[k+1]=D[k]-a; } }
+  if(v!=='sep'&&D.who==='sep') for(const k of ['lump','monthly']) D[k]=D[k+0]+D[k+1];
+  D.who=v;
+}
+const shareOf=D=>D.split==='custom'?Math.min(100,D.share0)/100:D.split==='income'&&D.inc0+D.inc1>0?D.inc0/(D.inc0+D.inc1):.5;
+
 function form(){
+  const yr=T('ans','yrs'), names=`<div class="names"><span class="lab">${T('Prénoms','First names')}</span><input type="text" data-n="n0" value="${esc(D.n0)}" aria-label="${T('Nom de la première personne','Name of the first person')}"><input type="text" data-n="n1" value="${esc(D.n1)}" aria-label="${T('Nom de la deuxième personne','Name of the second person')}"></div>`;
   document.getElementById('groups').innerHTML=typo(
-  grp('g1','Argent à placer',
-    row('lump','Montant disponible maintenant','$')+row('monthly','Épargne chaque mois','$')+
-    row('years','Horizon','ans','Dans combien d\'années vous comptez utiliser cet argent.'))+
-  grp('g2','Revenus et droits de cotisation',
-    `<div class="names"><span class="lab">Prénoms</span><input type="text" data-n="n0" value="${esc(D.n0)}" aria-label="Nom de la première personne"><input type="text" data-n="n1" value="${esc(D.n1)}" aria-label="Nom de la deuxième personne"></div>`+
-    pair('inc','Revenu imposable 2026','$','Après les cotisations REER ou de pension déjà prélevées sur la paie.')+
-    pair('ret','Revenu imposable au retrait du REER','$','En dollars d\'aujourd\'hui, retraits REER inclus. Si vous retirez avant la retraite, inscrivez votre revenu de ce moment-là.')+
-    pair('celi','Droits CELI inutilisés','$','Au 31 décembre 2026. Les 7 500 $ de 2027 s\'ajoutent automatiquement.')+
-    pair('reer','Droits REER inutilisés','$','Sur le dernier avis de cotisation de l\'ARC.')+
-    pair('new','Nouveaux droits REER par an','$','Vide : 18 % du revenu. Inscrivez moins si vous avez un fonds de pension ou des cotisations déjà prévues.','auto')+
-    chk('spousal','Permettre le REER de conjoint (retraits imposés au taux le plus bas des deux)')+
-    chk('refundSpent','Le remboursement d\'impôt sera dépensé plutôt que replacé'))+
-  grp('g3','Hypothèque',
-    row('hBal','Solde','$')+row('hRate','Taux fixe actuel','%')+row('hPay','Versement mensuel','$','Aux deux semaines : multipliez par 26, puis divisez par 12.')+
-    row('hRenew','Mois avant le renouvellement','mois')+row('hRate2','Taux prévu au renouvellement','%','4,4 % est l\'hypothèse à long terme de l\'Institut de planification financière. Remplacez-la par une offre réelle.')+
-    row('hPrepay','Remboursement anticipé permis par an','$','Souvent 10 % à 20 % du prêt initial, selon votre contrat.'))+
-  grp('g4','Ce qui s\'applique à vous',
-    chk('matchOn','REER avec part employeur')+(D.matchOn?`<div class="sub">`+
-      pair('mr','L\'employeur ajoute','%','100 % : 1 $ ajouté pour chaque dollar que vous versez.')+
-      pair('mm','Votre cotisation encore admissible par an','$','Seulement la partie que vous ne versez pas déjà.')+`</div>`:'')+
-    chk('kidsOn','Enfants (REEE)')+(D.kidsOn?`<div class="sub">`+
-      row('kids','Nombre d\'enfants de moins de 18 ans','')+
-      row('reeeNow','Cotisation 2026 encore admissible aux subventions','$','2 500 $ par enfant par an, plus une année de rattrapage au besoin.')+
-      row('reeeYears','Années de cotisation restantes','ans')+
-      row('acc','Allocations regagnées par dollar de REER','%','Vide : estimation de l\'Allocation canadienne pour enfants.','auto')+`</div>`:'')+
-    chk('debtsOn','Autres dettes')+(D.debtsOn?`<div class="sub">`+D.debts.map((d,i)=>
-      `<div class="debt"><div class="full"><input type="text" data-d="${i}" data-f="name" value="${esc(d.name)}" aria-label="Nom de la dette"><button type="button" data-del="${i}">Retirer</button></div>`+
-      [['bal','Solde ($)'],['rate','Taux (%)'],['pay','Par mois ($)']].map(([f,l])=>`<label>${l}<input type="text" inputmode="decimal" data-d="${i}" data-f="${f}" value="${show(d[f])}"></label>`).join('')+`</div>`).join('')+
-      `<button type="button" id="addDebt">Ajouter une dette</button></div>`:'')+
-    chk('reserveOn','Argent à garder accessible (urgence, projet d\'ici 5 ans)')+(D.reserveOn?`<div class="sub">`+
-      row('reserve','Montant encore à mettre de côté','$','Passe avant tout le reste et n\'est pas compté dans les rendements.')+`</div>`:''))+
-  grp('g5','Rendement et inflation',
-    `<div class="row" style="grid-template-columns:1fr"><label for="profile">Type de placements</label><select id="profile">${Object.entries(PROFILES).map(([k,v])=>`<option value="${k}" ${k===D.profile?'selected':''}>${v[0]}</option>`).join('')}</select></div>`+
-    row('ret','Rendement annuel avant frais','%','Calculé avec les normes 2026 de FP Canada et de l\'Institut de planification financière.')+
-    row('fees','Frais de placement par an','%','Environ 0,2 % pour un FNB indiciel, souvent 2 % ou plus pour un fonds commun.')+
-    row('infl','Inflation','%')+chk('real','Afficher les résultats en dollars d\'aujourd\'hui'))+
-  grp('g6','Incertitude des scénarios',
-    row('vol','Volatilité annuelle des placements','%','Ampleur normale des variations d\'une année à l\'autre. Suit le type de placements choisi.')+
-    row('sdRate','Écart type du taux au renouvellement','%','En points. 1 : le taux tombe à moins d\'un point de votre prévision environ 2 fois sur 3.')+
-    row('sdTax','Écart type du revenu au retrait','%','En pourcentage du revenu prévu.')+
-    row('sdInfl','Écart type de l\'inflation moyenne','%','En points.')));
+  `<div class="row prov"><label for="prov">${T('Province ou territoire','Province or territory')}</label><select id="prov">${Object.keys(PROVS).sort((a,b)=>provName(a).localeCompare(provName(b),LANG)).map(k=>`<option value="${k}" ${k===D.prov?'selected':''}>${provName(k)}</option>`).join('')}</select><small>${T('Où vous habitez le 31 décembre. Fixe les taux d\'impôt et les subventions REEE.','Where you live on December 31. Sets tax rates and RESP grants.')}</small></div>`+
+  `<div class="whobox">`+sel('who',T('Pour qui ?','Who is this for?'),[['solo',T('Une personne','One person')],['pair',T('Un couple, argent combiné','A couple, combined money')],['sep',T('Un couple, comptes séparés','A couple, separate accounts')]],D.who,
+    sepa()?T('Chacun place son propre argent et paie sa part de l\'hypothèque. Les résultats montrent aussi ce que donnerait l\'argent combiné.','Each person invests their own money and pays their share of the mortgage. Results also show what combining the money would give.'):'')+(sepa()?names:'')+`</div>`+
+  grp('g1',T('Argent à placer','Money to put to work'),
+    (sepa()?heads()+pair('lump',T('Montant disponible maintenant','Amount available now'),'$')+pair('monthly',T('Épargne chaque mois','Savings each month'),'$',T('Ce qui reste à chacun après sa part de l\'hypothèque et des dépenses.','What each person has left after their share of the mortgage and expenses.'))
+      :row('lump',T('Montant disponible maintenant','Amount available now'),'$')+row('monthly',T('Épargne chaque mois','Savings each month'),'$'))+
+    row('years',T('Horizon','Time horizon'),yr,T('Dans combien d\'années vous comptez utiliser cet argent.','How many years until you plan to use this money.')))+
+  grp('g2',T('Revenus et droits de cotisation','Income and contribution room'),
+    (solo()?'':sepa()?heads():names)+
+    pair('inc',T('Revenu imposable 2026','2026 taxable income'),'$',T('Après les cotisations REER ou de pension déjà prélevées sur la paie.','After RRSP or pension contributions already taken from your pay.'))+
+    pair('ret',T('Revenu imposable au retrait du REER','Taxable income when withdrawing from the RRSP'),'$',T('En dollars d\'aujourd\'hui, retraits REER inclus. Si vous retirez avant la retraite, inscrivez votre revenu de ce moment-là.','In today\'s dollars, RRSP withdrawals included. If you withdraw before retirement, enter your income at that time.'))+
+    pair('celi',T('Droits CELI inutilisés','Unused TFSA room'),'$',T('Au 31 décembre 2026. Les 7 500 $ de 2027 s\'ajoutent automatiquement.','As of December 31, 2026. The $7,500 for 2027 is added automatically.'))+
+    pair('reer',T('Droits REER inutilisés','Unused RRSP room'),'$',T('Sur le dernier avis de cotisation de l\'ARC.','On your latest CRA notice of assessment.'))+
+    pair('new',T('Nouveaux droits REER par an','New RRSP room per year'),'$',T('Vide : 18 % du revenu. Inscrivez moins si vous avez un fonds de pension ou des cotisations déjà prévues.','Blank: 18% of income. Enter less if you have a pension plan or contributions already planned.'),'auto')+
+    (solo()?'':chk('spousal',T('Permettre le REER de conjoint (retraits imposés au taux le plus bas des deux)','Allow a spousal RRSP (withdrawals taxed at the lower of the two rates)')+(sepa()?T('. Compte seulement pour l\'argent combiné.','. Only counts for combined money.'):'')))+
+    chk('refundSpent',T('Le remboursement d\'impôt sera dépensé plutôt que replacé','The tax refund will be spent instead of reinvested')))+
+  grp('g3',T('Hypothèque','Mortgage'),
+    (sepa()?sel('split',T('Partage de l\'hypothèque','How to split the mortgage'),[['half',T('Moitié-moitié','Half and half')],['income',T('Selon les revenus','Based on income')],['custom',T('Autre partage','Custom split')]],D.split,' ')+
+      (D.split==='custom'?`<div class="row"><label for="share0">${T('Part payée par ','Share paid by ')}<span data-nm="0">${esc(nm(0))}</span></label>${inp('share0','%')}</div>`:''):'')+
+    row('hBal',T('Solde','Balance'),'$')+row('hRate',T('Taux fixe actuel','Current fixed rate'),'%')+row('hPay',T('Versement mensuel','Monthly payment'),'$',T('Aux deux semaines : multipliez par 26, puis divisez par 12.','Biweekly: multiply by 26, then divide by 12.'))+
+    row('hRenew',T('Mois avant le renouvellement','Months until renewal'),T('mois','mo'))+row('hRate2',T('Taux prévu au renouvellement','Expected rate at renewal'),'%',T('4,4 % est l\'hypothèse à long terme de l\'Institut de planification financière. Remplacez-la par une offre réelle.','4.4% is the long-term assumption from FP Canada. Replace it with a real offer.'))+
+    row('hPrepay',T('Remboursement anticipé permis par an','Prepayment allowed per year'),'$',T('Souvent 10 % à 20 % du prêt initial, selon votre contrat.','Often 10% to 20% of the original loan, depending on your contract.')))+
+  grp('g4',T('Ce qui s\'applique à vous','What applies to you'),
+    chk('matchOn',T('REER avec part employeur','RRSP with employer match'))+(D.matchOn?`<div class="sub">`+
+      pair('mr',T('L\'employeur ajoute','Employer adds'),'%',T('100 % : 1 $ ajouté pour chaque dollar que vous versez.','100%: $1 added for every dollar you put in.'))+
+      pair('mm',T('Votre cotisation encore admissible par an','Your contribution still eligible per year'),'$',T('Seulement la partie que vous ne versez pas déjà.','Only the part you are not already contributing.'))+`</div>`:'')+
+    chk('kidsOn',T('Enfants (REEE)','Children (RESP)'))+(D.kidsOn?`<div class="sub">`+
+      row('kids',T('Nombre d\'enfants de moins de 18 ans','Number of children under 18'),'')+
+      row('reeeNow',T('Cotisation 2026 encore admissible aux subventions','2026 contribution still eligible for grants'),'$',T('2 500 $ par enfant par an, plus une année de rattrapage au besoin.','$2,500 per child per year, plus one catch-up year if needed.')+(D.prov==='BC'?T(' La subvention unique de 1 200 $ de la Colombie-Britannique n\'est pas incluse.',' British Columbia\'s one-time $1,200 grant is not included.'):''))+
+      (sepa()?`<p class="hint">${T('Les cotisations REEE sont partagées comme l\'hypothèque.','RESP contributions are split the same way as the mortgage.')}</p>`:'')+
+      row('reeeYears',T('Années de cotisation restantes','Contribution years left'),yr)+
+      row('acc',T('Allocations regagnées par dollar de REER','Benefits regained per RRSP dollar'),'%',T('Vide : estimation de l\'Allocation canadienne pour enfants.','Blank: estimate of the Canada Child Benefit.'),'auto')+`</div>`:'')+
+    chk('debtsOn',T('Autres dettes','Other debts'))+(D.debtsOn?`<div class="sub">`+D.debts.map((d,i)=>
+      `<div class="debt"><div class="full"><input type="text" data-d="${i}" data-f="name" value="${esc(d.name)}" aria-label="${T('Nom de la dette','Name of the debt')}"><button type="button" data-del="${i}">${T('Retirer','Remove')}</button></div>`+
+      [['bal',T('Solde ($)','Balance ($)')],['rate',T('Taux (%)','Rate (%)')],['pay',T('Par mois ($)','Per month ($)')]].map(([f,l])=>`<label>${l}<input type="text" inputmode="decimal" data-d="${i}" data-f="${f}" value="${show(d[f])}"></label>`).join('')+(sepa()?`<label class="full own"><span>${T('Dette de','Owed by')}</span><select data-d="${i}" data-f="own">${[0,1].map(p=>`<option value="${p}" ${d.own===p?'selected':''}>${esc(nm(p))}</option>`).join('')}</select></label>`:'')+`</div>`).join('')+
+      `<button type="button" id="addDebt">${T('Ajouter une dette','Add a debt')}</button></div>`:'')+
+    chk('reserveOn',T('Argent à garder accessible (urgence, projet d\'ici 5 ans)','Money to keep accessible (emergencies, a project within 5 years)'))+(D.reserveOn?`<div class="sub">`+
+      row('reserve',T('Montant encore à mettre de côté','Amount still to set aside'),'$',T('Passe avant tout le reste et n\'est pas compté dans les rendements.','Comes before everything else and is not counted in returns.')+(sepa()?T(' Partagé comme l\'hypothèque.',' Split the same way as the mortgage.'):''))+`</div>`:''))+
+  grp('g5',T('Rendement et inflation','Returns and inflation'),
+    `<div class="row one"><label for="profile">${T('Type de placements','Type of investments')}</label><select id="profile">${Object.keys(PROFILES).map(k=>`<option value="${k}" ${k===D.profile?'selected':''}>${profName(k)}</option>`).join('')}</select></div>`+
+    row('ret',T('Rendement annuel avant frais','Annual return before fees'),'%',T('Calculé avec les normes 2026 de FP Canada et de l\'Institut de planification financière.','Based on the 2026 guidelines from FP Canada and the Institute of Financial Planning.'))+
+    row('fees',T('Frais de placement par an','Investment fees per year'),'%',T('Environ 0,2 % pour un FNB indiciel, souvent 2 % ou plus pour un fonds commun.','About 0.2% for an index ETF, often 2% or more for a mutual fund.'))+
+    row('infl',T('Inflation','Inflation'),'%')+chk('real',T('Afficher les résultats en dollars d\'aujourd\'hui','Show results in today\'s dollars')))+
+  grp('g6',T('Incertitude des scénarios','Scenario uncertainty'),
+    row('vol',T('Volatilité annuelle des placements','Annual investment volatility'),'%',T('Ampleur normale des variations d\'une année à l\'autre. Suit le type de placements choisi.','Normal size of year-to-year swings. Follows the type of investments chosen.'))+
+    row('sdRate',T('Écart type du taux au renouvellement','Standard deviation of the renewal rate'),'%',T('En points. 1 : le taux tombe à moins d\'un point de votre prévision environ 2 fois sur 3.','In points. 1: the rate lands within one point of your forecast about 2 times out of 3.'))+
+    row('sdTax',T('Écart type du revenu au retrait','Standard deviation of income at withdrawal'),'%',T('En pourcentage du revenu prévu.','As a percentage of expected income.'))+
+    row('sdInfl',T('Écart type de l\'inflation moyenne','Standard deviation of average inflation'),'%',T('En points.','In points.'))));
 }
 const F=document.getElementById('form');
 F.addEventListener('toggle',e=>{ if(e.target.id in OPEN) OPEN[e.target.id]=e.target.open; },true);
@@ -640,110 +738,166 @@ F.addEventListener('input',e=>{
   if(ds.k){ n=parse(t.value); const opt=/^(new\d|acc)$/.test(ds.k);
     const ok=(t.value.trim()===''&&opt)||n>=0; t.setAttribute('aria-invalid',!ok);
     if(!ok) return; D[ds.k]=t.value.trim()===''?'':n; }
-  else if(ds.n){ D[ds.n]=t.value; }
-  else if(ds.d!==undefined){ if(ds.f==='name') D.debts[ds.d].name=t.value; else{ n=parse(t.value); t.setAttribute('aria-invalid',!(n>=0)); if(!(n>=0)) return; D.debts[ds.d][ds.f]=n; } }
+  else if(ds.n){ D[ds.n]=t.value; const p=+ds.n[1]; F.querySelectorAll(`[data-nm="${p}"]`).forEach(e=>e.textContent=nm(p)); F.querySelectorAll(`select[data-f=own] option[value="${p}"]`).forEach(e=>e.textContent=nm(p)); }
+  else if(ds.d!==undefined){ if(ds.f==='own') return; if(ds.f==='name') D.debts[ds.d].name=t.value; else{ n=parse(t.value); t.setAttribute('aria-invalid',!(n>=0)); if(!(n>=0)) return; D.debts[ds.d][ds.f]=n; } }
   else return;
   D.touched=true; later();
 });
 F.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.c){ const c=t.dataset.c; D[c]=t.checked; if(/On$/.test(c)){ form(); const el=F.querySelector(`[data-c=${c}]`); el&&el.focus(); } D.touched=true; later(); }
-  if(t.id==='profile'){ D.profile=t.value; D.ret=PROFILES[t.value][2]; D.vol=PROFILES[t.value][3]; for(const k of ['ret','vol']) document.getElementById(k).value=show(D[k]); D.touched=true; later(); }
+  if(t.id==='profile'){ D.profile=t.value; D.ret=PROFILES[t.value][1]; D.vol=PROFILES[t.value][2]; for(const k of ['ret','vol']) document.getElementById(k).value=show(D[k]); D.touched=true; later(); }
+  if(t.dataset.f==='own'){ D.debts[t.dataset.d].own=+t.value; D.touched=true; later(); }
+  if(t.id==='who'||t.id==='split'){ if(t.id==='who') setWho(t.value); else{ if(t.value==='custom') D.share0=Math.round(shareOf(D)*100); D.split=t.value; } form(); $(t.id).focus(); D.touched=true; later(); }
+  if(t.id==='prov'){ D.prov=t.value; if(D.kidsOn){ form(); $('prov').focus(); } D.touched=true; later(); }
 });
 F.addEventListener('focusout',e=>{ const k=e.target.dataset&&e.target.dataset.k; if(k){ e.target.value=show(D[k]); e.target.removeAttribute('aria-invalid'); } });
 F.addEventListener('click',e=>{
   const t=e.target;
+  if(t.dataset.lang) setLang(t.dataset.lang);
   if(t.dataset.del){ D.touched=true; D.debts.splice(+t.dataset.del,1); form(); later(); }
-  if(t.id==='addDebt'){ D.touched=true; D.debts.push({name:'Autre dette',bal:5000,rate:7,pay:200}); form(); later(); }
+  if(t.id==='addDebt'){ D.touched=true; D.debts.push({name:T('Autre dette','Other debt'),bal:5000,rate:7,pay:200,own:0}); form(); later(); }
   if(t.id==='print') window.print();
-  if(t.id==='reset'&&confirm('Remplacer tous vos chiffres par ceux de l\'exemple ?'+(session?' Votre sauvegarde chiffrée sera aussi remplacée.':''))){ D=fresh(); form(); save(); render(); }
+  if(t.id==='reset'&&confirm(T('Remplacer tous vos chiffres par ceux de l\'exemple ?','Replace all your numbers with the example?')+(session?T(' Votre sauvegarde chiffrée sera aussi remplacée.',' Your encrypted save will be replaced too.'):''))){ D=Object.assign(fresh(),{prov:D.prov,who:D.who}); form(); save(); render(); }
 });
 
 /* ---------- Passage des champs au moteur ---------- */
 function params(D){
-  const inc=[D.inc0,D.inc1], kids=D.kidsOn?Math.round(D.kids):0;
-  return { lump:D.lump, monthly:D.monthly, years:Math.max(1,Math.min(45,Math.round(D.years))), inc,
-    t1:[D.ret0,D.ret1].map(x=>bracket(x,TAX[2026],1).rate), celiRoom:[D.celi0,D.celi1], reerRoom:[D.reer0,D.reer1],
-    reerNew:[D.new0,D.new1].map(x=>x===''?null:x), spousal:D.spousal, refundSpent:D.refundSpent,
+  const one=D.who==='solo', sep=D.who==='sep', two=(a,b)=>[a,one?0:b], lumps=[D.lump0,D.lump1], monthlies=[D.monthly0,D.monthly1];
+  const inc=two(D.inc0,D.inc1), kids=D.kidsOn?Math.round(D.kids):0, tax=TAXES[D.prov];
+  return { tax, prov:D.prov, subv:D.prov==='QC'?.30:.20, ppl:one?[0]:[0,1], sep, lumps, monthlies, share0:shareOf(D),
+    lump:sep?lumps[0]+lumps[1]:D.lump, monthly:sep?monthlies[0]+monthlies[1]:D.monthly, years:Math.max(1,Math.min(45,Math.round(D.years))), inc,
+    t1:[D.ret0,D.ret1].map(x=>bracket(x,tax[2026],1).rate), celiRoom:two(D.celi0,D.celi1), reerRoom:two(D.reer0,D.reer1),
+    reerNew:[D.new0,D.new1].map(x=>x===''?null:x), spousal:D.spousal&&!one, refundSpent:D.refundSpent,
     hBal:D.hBal, hRate:D.hRate/100, hRate2:D.hRate2/100, hPay:D.hPay, hRenew:Math.round(D.hRenew), hPrepay:D.hPrepay,
-    match:D.matchOn?[D.mr0/100,D.mr1/100]:[0,0], matchMax:D.matchOn?[D.mm0,D.mm1]:[0,0],
+    match:D.matchOn?two(D.mr0/100,D.mr1/100):[0,0], matchMax:D.matchOn?two(D.mm0,D.mm1):[0,0],
     reeeNow:kids?D.reeeNow:0, reeeCap:kids*REEE_AN, reeeYears:kids?D.reeeYears:0, acc:kids?(D.acc===''?accRate(kids,inc[0]+inc[1]):D.acc/100):0,
-    debts:D.debtsOn?D.debts.filter(d=>d.bal>0).map(d=>({name:d.name,bal:d.bal,rate:d.rate/100,pay:d.pay})):[],
-    reserve:D.reserveOn?D.reserve:0, r:(D.ret-D.fees)/100, eq:PROFILES[D.profile][1], infl:D.infl/100,
+    debts:D.debtsOn?D.debts.filter(d=>d.bal>0).map(d=>({name:d.name,bal:d.bal,rate:d.rate/100,pay:d.pay,own:d.own===1?1:0})):[],
+    reserve:D.reserveOn?D.reserve:0, r:(D.ret-D.fees)/100, eq:PROFILES[D.profile][0], infl:D.infl/100,
     vol:D.vol/100, sdRate:D.sdRate/100, sdTax:D.sdTax/100, sdInfl:D.sdInfl/100, retInc:[D.ret0,D.ret1] };
 }
 
 /* ---------- Résultats ---------- */
 const out=document.getElementById('out');
-const nm=p=>D['n'+p].trim()||'Personne '+(p+1);
+const nm=p=>D['n'+p].trim()||T('Personne ','Person ')+(p+1);
+// « , Prénom » après un compte, sauf s'il n'y a qu'une personne
+const suf=p=>solo()?'':', '+nm(p);
+const N=()=>({celi:T('CELI','TFSA'),reer:T('REER','RRSP'),match:T('REER avec part employeur','RRSP with employer match'),hypo:T('Hypothèque','Mortgage'),reee:T('REEE','RESP'),dette:T('Dette','Debt'),autre:T('Compte non enregistré','Non-registered account')});
 function dest(key,P){
-  const p=+key.slice(-1);
-  if(key.startsWith('celi')) return ['CELI, '+nm(p),'--celi'];
-  if(key.startsWith('reer')) return ['REER, '+nm(p),'--reer'];
-  if(key.startsWith('match')) return ['REER avec part employeur, '+nm(p),'--reer'];
-  if(key==='hypo') return ['Hypothèque','--hypo'];
-  if(key==='reee') return ['REEE','--reee'];
-  if(key.startsWith('dette')) return [P.debts[p].name||'Dette','--dette'];
-  return ['Compte non enregistré','--autre'];
+  const p=+key.slice(-1), n=N();
+  if(key.startsWith('celi')) return [n.celi+suf(p),'--celi'];
+  if(key.startsWith('reer')) return [n.reer+suf(p),'--reer'];
+  if(key.startsWith('match')) return [n.match+suf(p),'--reer'];
+  if(key==='hypo') return [n.hypo,'--hypo'];
+  if(key==='reee') return [n.reee,'--reee'];
+  if(key.startsWith('dette')) return [P.debts[p].name||n.dette,'--dette'];
+  return [n.autre,'--autre'];
 }
 const ORDER=['match0','match1','dette','reee','reer0','reer1','celi0','celi1','hypo','autre'];
 const rank=k=>{const i=ORDER.findIndex(o=>k.startsWith(o));return i<0?99:i;};
 const sw=c=>`<span class="sw" style="background:var(${c})"></span>`;
 
 function render(){
-  const P=params(D), S=schedule(P);
-  if(S.error){ out.innerHTML=`<p class="error">Le versement de ${money(P.hPay)} ne rembourse pas l'hypothèque en 50 ans ou moins. Les intérêts seuls coûtent environ ${money(S.min)} par mois. Vérifiez le solde, le taux ou le versement.</p>`; return; }
+  const J=params(D), sep=J.sep, P=sep?Object.assign({},J,{spousal:false}):J, S=schedule(P), n=N(), stop=h=>{ mcRun++; out.innerHTML=typo(h); };
+  if(S.error) return stop(`<p class="error">${T(`Le versement de ${money(P.hPay)} ne rembourse pas l'hypothèque en 50 ans ou moins. Les intérêts seuls coûtent environ ${money(S.min)} par mois. Vérifiez le solde, le taux ou le versement.`,`A payment of ${money(P.hPay)} does not pay off the mortgage within 50 years. Interest alone costs about ${money(S.min)} a month. Check the balance, the rate or the payment.`)}</p>`);
   const badDebt=P.debts.find(d=>!isFinite(nper(d.bal,d.rate/12,d.pay)));
-  if(badDebt){ out.innerHTML=`<p class="error">Le paiement de « ${esc(badDebt.name)} » ne couvre pas les intérêts (${money(badDebt.bal*badDebt.rate/12)} par mois). Augmentez le paiement mensuel inscrit.</p>`; return; }
-  if(P.lump+P.monthly<=0){ out.innerHTML=`<p>Inscrivez un montant disponible maintenant ou une épargne mensuelle pour voir la répartition.</p>`; return; }
-  const infl=D.real?Math.pow(1+P.infl,P.years):1, unit=D.real?'en dollars d\'aujourd\'hui':'en dollars de '+(2026+P.years);
-  const C=compare(P), plan=C[0], sim=plan.sim, one=perDollar(P,P.r);
+  if(badDebt){ const b=esc(badDebt.name), m=money(badDebt.bal*badDebt.rate/12);
+    return stop(`<p class="error">${T(`Le paiement de « ${b} » ne couvre pas les intérêts (${m} par mois). Augmentez le paiement mensuel inscrit.`,`The payment on “${b}” does not cover the interest (${m} a month). Increase the monthly payment entered.`)}</p>`); }
+  if(P.lump+P.monthly<=0) return stop(`<p>${T('Inscrivez un montant disponible maintenant ou une épargne mensuelle pour voir la répartition.','Enter an amount available now or monthly savings to see where the money goes.')}</p>`);
+  const infl=D.real?Math.pow(1+P.infl,P.years):1, unit=D.real?T('en dollars d\'aujourd\'hui','in today\'s dollars'):T('en dollars de ','in dollars of ')+(2026+P.years);
+  const C=compare(J), plan=C[0], sim=plan.sim, sims=plan.sims, joint=C.find(c=>c.id==='joint'), one=perDollar(P,P.r), Y=P.years, inY=T(`dans ${Y} ans`,Y===1?'in 1 year':`in ${Y} years`);
 
   /* options pour 1 000 $ */
   const opts=[]; const add=(name,c,f,note)=>{ if(f) opts.push({name,c,f,note}); };
-  [0,1].forEach(p=>add('REER avec part employeur, '+nm(p),'--reer',one.match[p],`L'employeur ajoute ${pct(P.match[p],0)}, jusqu'à ${money(P.matchMax[p])} de vos cotisations par an.`));
-  add('REEE','--reee',one.reee,'Subventions de 30 % (20 % fédéral, 10 % Québec). L\'argent sert aux études des enfants.');
-  P.debts.forEach((d,i)=>add(d.name||'Dette','--dette',one.debts[i],`Intérêts de ${pct(d.rate,2)} évités à coup sûr.`));
-  [0,1].forEach(p=>{const t0=bracket(P.inc[p],TAX[2026],1).rate, t1=P.spousal?Math.min(...P.t1):P.t1[p];
-    add('REER, '+nm(p),'--reer',one.reer[p],`Déduction à ${pct(t0+P.acc)}${P.acc?' (allocations incluses)':''}, retrait imposé à ${pct(t1)}.${P.refundSpent?' Remboursement dépensé.':''}`);});
-  add('CELI','--celi',one.celi,'Croissance et retraits sans impôt.');
-  add('Hypothèque','--hypo',one.hypo,'Intérêts évités à coup sûr, sans risque de marché.');
-  add('Compte non enregistré','--autre',one.autre,'Rendement imposé chaque année.');
+  [0,1].forEach(p=>add(n.match+suf(p),'--reer',one.match[p],T(`L'employeur ajoute ${pct(P.match[p],0)}, jusqu'à ${money(P.matchMax[p])} de vos cotisations par an.`,`The employer adds ${pct(P.match[p],0)}, on up to ${money(P.matchMax[p])} of your contributions per year.`)));
+  add(n.reee,'--reee',one.reee,(P.prov==='QC'?T('Subventions de 30 % (20 % fédéral, 10 % Québec).','Grants of 30% (20% federal, 10% Quebec).'):T('Subvention fédérale de 20 %.','Federal grant of 20%.'))+' '+T('L\'argent sert aux études des enfants.','The money is for the children\'s education.'));
+  P.debts.forEach((d,i)=>add(d.name||n.dette,'--dette',one.debts[i],T(`Intérêts de ${pct(d.rate,2)} évités à coup sûr.`,`Interest of ${pct(d.rate,2)} avoided for certain.`)));
+  [0,1].forEach(p=>{const t0=bracket(P.inc[p],P.tax[2026],1).rate, t1=P.spousal?Math.min(...P.t1):P.t1[p];
+    add(n.reer+suf(p),'--reer',one.reer[p],T(`Déduction à ${pct(t0+P.acc)}${P.acc?' (allocations incluses)':''}, retrait imposé à ${pct(t1)}.${P.refundSpent?' Remboursement dépensé.':''}`,`Deducted at ${pct(t0+P.acc)}${P.acc?' (benefits included)':''}, withdrawal taxed at ${pct(t1)}.${P.refundSpent?' Refund spent.':''}`));});
+  add(n.celi,'--celi',one.celi,T('Croissance et retraits sans impôt.','Tax-free growth and withdrawals.'));
+  add(n.hypo,'--hypo',one.hypo,T('Intérêts évités à coup sûr, sans risque de marché.','Interest avoided for certain, with no market risk.'));
+  add(n.autre,'--autre',one.autre,T('Rendement imposé chaque année.','Returns taxed every year.'));
   opts.sort((a,b)=>b.f-a.f); const mx=opts[0].f;
 
+  const sn=$('splitNote'); if(sn) sn.textContent=typo(T(`${nm(0)} : ${money(P.hPay*P.share0)} par mois. ${nm(1)} : ${money(P.hPay*(1-P.share0))} par mois.`,`${nm(0)}: ${money(P.hPay*P.share0)} a month. ${nm(1)}: ${money(P.hPay*(1-P.share0))} a month.`));
+
   /* phrase de réponse */
-  const names={match:'le REER avec part employeur',reer:'le REER',celi:'le CELI',hypo:'l\'hypothèque',reee:'le REEE',dette:'vos autres dettes',autre:'un compte non enregistré'};
+  const names={match:T('le REER avec part employeur','the RRSP with employer match'),reer:T('le REER','the RRSP'),celi:T('le CELI','the TFSA'),hypo:T('l\'hypothèque','the mortgage'),reee:T('le REEE','the RESP'),dette:T('vos autres dettes','your other debts'),autre:T('un compte non enregistré','a non-registered account')};
   const kindOf=k=>k.replace(/\d+$/,''), tot={};
   const src=P.lump-sim.reserveLump>0?sim.log.lump:sim.log.monthly;
   for(const k in src) tot[kindOf(k)]=(tot[kindOf(k)]||0)+src[k];
-  const what=P.lump-sim.reserveLump>0?`vos ${money(P.lump)}`:'votre épargne mensuelle';
+  const what=P.lump-sim.reserveLump>0?T(`vos ${money(P.lump)}`,`your ${money(P.lump)}`):T('votre épargne mensuelle','your monthly savings');
   const sum=Object.values(tot).reduce((a,x)=>a+x,0);
   // Les destinations principales, dans l'ordre où il faut agir
   const main=Object.keys(tot).filter(k=>tot[k]/sum>.03).sort((a,b)=>rank(a==='match'||a==='reer'||a==='celi'?a+'0':a)-rank(b==='match'||b==='reer'||b==='celi'?b+'0':b)).map(k=>names[k]);
-  if(sim.reserveLump>0&&main.length) main.unshift('votre réserve');
+  if(sim.reserveLump>0&&main.length) main.unshift(T('votre réserve','your reserve'));
+  const last=main[main.length-1], lead=main.slice(0,-1).join(', ');
   let head;
-  if(!main.length) head='Mettez d\'abord cet argent dans votre réserve accessible';
-  else if(main.length===1) head=`Avec vos chiffres, ${main[0]} donne le meilleur résultat pour ${what}`;
-  else head=`Avec vos chiffres, pour ${what} : ${main.slice(0,-1).join(', ')}, puis ${main[main.length-1]}`;
-  const fixed=C.slice(1).sort((a,b)=>b.g[1]-a.g[1]), worst=fixed[fixed.length-1];
-  const diff=(plan.g[1]-worst.g[1])/infl;
-  const sub=!sim.flows.some(x=>x>0)?'Il ne reste rien à placer une fois la réserve remplie. Augmentez le montant disponible ou l\'épargne mensuelle pour comparer les stratégies.':`Réparti ainsi, tout l'argent placé vaudrait ${money(plan.g[1]/infl)} après impôt dans ${P.years} ans, ${unit}. C'est ${money(Math.max(0,diff))} de plus que « ${worst.name} », la moins bonne des trois stratégies simples.`;
+  if(!main.length) head=T('Mettez d\'abord cet argent dans votre réserve accessible','Put this money in your accessible reserve first');
+  else if(main.length===1) head=T(`Avec vos chiffres, ${last} donne le meilleur résultat pour ${what}`,`With your numbers, ${last} gives the best result for ${what}`);
+  else head=T(`Avec vos chiffres, pour ${what} : ${lead}, puis ${last}`,`With your numbers, for ${what}: ${lead}, then ${last}`);
+  const fixed=C.slice(1).filter(c=>c!==joint).sort((a,b)=>b.g[1]-a.g[1]), worst=fixed[fixed.length-1];
+  const diff=money(Math.max(0,(plan.g[1]-worst.g[1])/infl)), val=money(plan.g[1]/infl);
+  let sub=!sims.some(z=>z.flows.some(x=>x>0))?T('Il ne reste rien à placer une fois la réserve remplie. Augmentez le montant disponible ou l\'épargne mensuelle pour comparer les stratégies.','Nothing is left to invest once the reserve is filled. Increase the amount available or the monthly savings to compare strategies.')
+    :T(`Réparti ainsi, tout l'argent placé vaudrait ${val} après impôt ${inY}, ${unit}. C'est ${diff} de plus que « ${sname(worst.id)} », la moins bonne des trois stratégies simples.`,`Split this way, all the money put in would be worth ${val} after tax ${inY}, ${unit}. That is ${diff} more than “${sname(worst.id)}”, the weakest of the three simple strategies.`);
 
+  const gap=joint?Math.max(0,joint.g[1]-plan.g[1])/infl:0, near=gap<Math.max(500,.005*plan.g[1]/infl);
+  if(sep&&sims.some(z=>z.flows.some(x=>x>0))){
+    head=near?T('Comptes séparés ou argent combiné : le résultat est presque le même','Separate accounts or combined money: the result is almost the same'):T(`Combiner votre argent donnerait environ ${approx(gap)} de plus ${inY}`,`Combining your money would give about ${approx(gap)} more ${inY}`);
+    const [a,b]=plan.gp.map(x=>money(x[1]/infl));
+    sub=T(`Avec des comptes séparés, votre épargne vaudrait ${val} après impôt, ${unit} : ${a} pour ${nm(0)} et ${b} pour ${nm(1)}. Voici la meilleure répartition pour chacun.`,`With separate accounts, your savings would be worth ${val} after tax, ${unit}: ${a} for ${nm(0)} and ${b} for ${nm(1)}. Here is the best split for each of you.`);
+  }
+
+  const jan=T('1er janvier 2027','January 1, 2027'), mar=T('1er mars 2027','March 1, 2027'), dec=T('31 décembre 2026','December 31, 2026');
+  const resLi=x=>x>.5?`<li>${sw('--autre')}<span>${T('Réserve accessible','Accessible reserve')}</span><b>${money(x)}</b><small>${T('compte d\'épargne à intérêt élevé','high-interest savings account')}</small></li>`:'';
+  const blocksFor=(P,sim,h)=>{
   const list=(log,div,extra)=>{
     const ks=Object.keys(log).filter(k=>log[k]/div>=.5).sort((a,b)=>rank(a)-rank(b));
-    return `<ul>${extra||''}${ks.map(k=>{const [n,c]=dest(k,P);let note='';
-      if(div===1&&log===sim.log.lump&&k.startsWith('celi')){const room=P.celiRoom[+k.slice(-1)],over=log[k]-room; if(over>.5) note=room>.5?`dont ${money(over)} à partir du 1er janvier 2027`:'à partir du 1er janvier 2027';}
-      if(log===sim.log.lump&&k.startsWith('reer')) note='avant le 1er mars 2027';
-      if(log===sim.log.lump&&k==='reee') note='avant le 31 décembre 2026';
-      return `<li>${sw(c)}<span>${esc(n)}</span><b>${money(log[k]/div)}</b>${note?`<small>${note}</small>`:''}</li>`;}).join('')}</ul>`;
+    return `<ul>${extra||''}${ks.map(k=>{const [nn,c]=dest(k,P);let note='';
+      if(log===sim.log.lump&&k.startsWith('celi')){const room=P.celiRoom[+k.slice(-1)],over=log[k]-room; if(over>.5) note=room>.5?T(`dont ${money(over)} à partir du ${jan}`,`including ${money(over)} from ${jan}`):T(`à partir du ${jan}`,`from ${jan}`);}
+      if(log===sim.log.lump&&k.startsWith('reer')) note=T('avant le ','before ')+mar;
+      if(log===sim.log.lump&&k==='reee') note=T('avant le ','before ')+dec;
+      return `<li>${sw(c)}<span>${esc(nn)}</span><b>${money(log[k]/div)}</b>${note?`<small>${note}</small>`:''}</li>`;}).join('')}</ul>`;
   };
-  const resLi=x=>x>.5?`<li>${sw('--autre')}<span>Réserve accessible</span><b>${money(x)}</b><small>compte d'épargne à intérêt élevé</small></li>`:'';
-  const refTot=Object.values(sim.log.refund).reduce((a,b)=>a+b,0);
+  const refTot=Object.values(sim.log.refund).reduce((a,b)=>a+b,0), colon=T(' : ',': '), refT=T('Remboursement d\'impôt du printemps','Spring tax refund');
   const blocks=[];
-  if(P.lump>0) blocks.push(`<div><h3>Maintenant : ${money(P.lump)}</h3>${list(sim.log.lump,1,resLi(sim.reserveLump))}</div>`);
-  if(P.monthly>0) blocks.push(`<div><h3>Chaque mois en 2027 : ${money(P.monthly)}</h3>${list(sim.log.monthly,12,resLi(sim.reserveMonthly/12))}</div>`);
-  if(refTot>1) blocks.push(`<div><h3>Remboursement d'impôt du printemps : ${money(refTot)}</h3>${list(sim.log.refund,1)}</div>`);
-  else if(P.refundSpent&&sim.refundLump>1) blocks.push(`<div><h3>Remboursement d'impôt du printemps : ${money(sim.refundLump)}</h3><p style="padding-top:9px">Dépensé, selon votre choix.</p></div>`);
+  if(P.lump>0) blocks.push(`<div><${h}>${T('Maintenant','Now')}${colon}${money(P.lump)}</${h}>${list(sim.log.lump,1,resLi(sim.reserveLump))}</div>`);
+  if(P.monthly>0) blocks.push(`<div><${h}>${T('Chaque mois en 2027','Each month in 2027')}${colon}${money(P.monthly)}</${h}>${list(sim.log.monthly,12,resLi(sim.reserveMonthly/12))}</div>`);
+  if(refTot>1) blocks.push(`<div><${h}>${refT}${colon}${money(refTot)}</${h}>${list(sim.log.refund,1)}</div>`);
+  else if(P.refundSpent&&sim.refundLump>1) blocks.push(`<div><${h}>${refT}${colon}${money(sim.refundLump)}</${h}><p style="padding-top:9px">${T('Dépensé, selon votre choix.','Spent, as you chose.')}</p></div>`);
+  return blocks.length?`<div class="plan">${blocks.join('')}</div>`:`<p class="note">${T('Rien à placer pour l\'instant.','Nothing to invest for now.')}</p>`;
+  };
+  const PV=sep?[person(P,0),person(P,1)]:[P];
+  const answer=sep?PV.map((v,p)=>`<div class="person"><h3>${esc(nm(p))}</h3>${blocksFor(v,sims[p],'h4')}</div>`).join(''):blocksFor(P,sim,'h3');
+
+  /* comptes séparés contre argent combiné */
+  let versus='';
+  if(sep){
+    const yr1=new Map(), count=(V,z,col)=>{ for(const l of ['lump','monthly','refund','freed']) for(const k in z.log[l]){ const [nn,c]=dest(k,V), e=yr1.get(nn)||{c,k,v:[0,0]}; e.v[col]+=z.log[l][k]; yr1.set(nn,e); }
+      const res=z.reserveLump+z.reserveMonthly; if(res>.5){ const nn=T('Réserve accessible','Accessible reserve'), e=yr1.get(nn)||{c:'--autre',k:'zz',v:[0,0]}; e.v[col]+=res; yr1.set(nn,e); } };
+    PV.forEach((v,p)=>count(v,sims[p],0));
+    if(joint.same) PV.forEach((v,p)=>count(v,sims[p],1)); else count(J,joint.sim,1);
+    const ref=joint.sims.reduce((a,z)=>a+z.refundLump,0)-sims.reduce((a,z)=>a+z.refundLump,0);
+    const why=near?T('Vos taux d\'impôt et vos droits se ressemblent assez pour que chacun profite déjà des bons comptes. Choisissez selon votre façon de gérer l\'argent, pas selon le rendement.','Your tax rates and available room are close enough that each of you already uses the right accounts. Choose based on how you like to manage money, not on returns.')
+      :ref>100?T(`L'argent combiné va d'abord là où la déduction vaut le plus, peu importe à qui il appartient. Dès le printemps 2027, le remboursement d'impôt serait plus élevé de ${money(ref)}.`,`Combined money goes first where the deduction is worth the most, no matter whose money it is. In spring 2027, the tax refund would already be ${money(ref)} higher.`)
+      :T('L\'argent combiné peut remplir les meilleurs comptes des deux personnes, peu importe à qui il appartient. Avec des comptes séparés, chacun est limité à ses propres droits et à sa part de l\'hypothèque.','Combined money can fill the best accounts of both people, no matter whose money it is. With separate accounts, each person is limited to their own room and their share of the mortgage.');
+    const tr=(l,g,b)=>`<tr class="${b?'best':''}"><td>${l}</td>${g.map(x=>`<td>${money(x/infl)}</td>`).join('')}</tr>`;
+    const rows=[...yr1].filter(([,e])=>e.v[0]>.5||e.v[1]>.5).sort((x,y)=>rank(x[1].k)-rank(y[1].k));
+    versus=`<section><h2>${T('Comptes séparés ou argent combiné','Separate accounts or combined money')}</h2><p>${why}</p>
+   <div class="scroll"><table><thead><tr><th>${T('Valeur','Value')} ${inY}</th><th>${T('Marchés faibles','Weak markets')}<br>(${pct(P.r-.02)})</th><th>${T('Attendu','Expected')}<br>(${pct(P.r)})</th><th>${T('Marchés forts','Strong markets')}<br>(${pct(P.r+.02)})</th></tr></thead><tbody>
+   ${tr(esc(nm(0)),plan.gp[0])}${tr(esc(nm(1)),plan.gp[1])}${tr(T('Total, comptes séparés','Total, separate accounts'),plan.g,1)}${tr(T('Argent combiné','Combined money'),joint.g,1)}</tbody></table></div>
+   <h3>${T('Où va l\'argent jusqu\'à la fin de 2027','Where the money goes until the end of 2027')}</h3><p class="note">${T('Montant actuel, épargne mensuelle, remboursement d\'impôt replacé et versements libérés par une dette payée.','Current amount, monthly savings, reinvested tax refund and payments freed up by a paid-off debt.')}</p>
+   <div class="scroll"><table><thead><tr><th>${T('Destination','Destination')}</th><th>${T('Comptes séparés','Separate accounts')}</th><th>${T('Argent combiné','Combined money')}</th></tr></thead><tbody>${rows.map(([nn,e])=>`<tr><td>${sw(e.c)} ${esc(nn)}</td><td>${money(e.v[0])}</td><td>${money(e.v[1])}</td></tr>`).join('')}</tbody></table></div></section>`;
+    if(P.hBal>0){
+      const opt=[['half',T('Moitié-moitié','Half and half'),.5],['income',T('Selon les revenus','Based on income'),shareOf(Object.assign({},D,{split:'income'}))]];
+      if(D.split==='custom') opt.push(['custom',T('Votre partage','Your split'),P.share0]);
+      const cell=(x,p)=>`<td>${money(x.pay)}${P.inc[p]>0?`<small>${pct(x.pay*12/P.inc[p],0)} ${T('du revenu','of income')}</small>`:''}</td>`;
+      const end=x=>x.short?`<td>${T(`manque ${money(x.short)}<small>par mois</small>`,`${money(x.short)} short<small>per month</small>`)}</td>`:`<td>${money(x.g/infl)}<small>${T(`épargne ${money(x.left)} par mois`,`saves ${money(x.left)} a month`)}</small></td>`;
+      versus+=`<section id="split2"><h2>${T('Comment partager l\'hypothèque','How to split the mortgage')}</h2><p>${T(`Le versement total reste de ${money(P.hPay)} par mois. Si la part d'une personne baisse, la différence s'ajoute à son épargne. Les valeurs sont ${inY}, après impôt, ${unit}.`,`The total payment stays at ${money(P.hPay)} a month. If a person's share goes down, the difference is added to their savings. Values are ${inY}, after tax, ${unit}.`)}</p>
+   <div class="scroll"><table><thead><tr><th>${T('Partage','Split')}</th>${[0,1].map(p=>`<th>${esc(nm(p))}<br>${T('paie par mois','pays per month')}</th>`).join('')}${[0,1].map(p=>`<th>${T(`Épargne de<br>${esc(nm(p))}`,`Savings of<br>${esc(nm(p))}`)}</th>`).join('')}</tr></thead><tbody>${opt.map(([id,l,s])=>{const c=splitCase(P,s); return `<tr class="${id===D.split?'best':''}"><td>${l}${id===D.split?T(' (choisi)',' (chosen)'):''}</td>${cell(c[0],0)}${cell(c[1],1)}${end(c[0])}${end(c[1])}</tr>`;}).join('')}</tbody></table></div>
+   <p class="note">${T('Un remboursement anticipé est crédité à la personne qui le paie : il réduit sa part du solde. Notez par écrit qui a payé quoi.','A prepayment is credited to the person who makes it: it reduces their share of the balance. Keep a written record of who paid what.')} ${P.prov==='QC'?T('Au Québec, les conjoints mariés ou unis civilement partagent la valeur de la résidence et des REER accumulés pendant l\'union, même avec des comptes séparés. Les règles sont différentes pour les conjoints de fait.','In Quebec, spouses who are married or in a civil union share the value of the home and the RRSPs built up during the union, even with separate accounts. The rules are different for common-law partners.'):T('En cas de séparation, le partage des biens dépend de votre province et de votre état matrimonial, pas seulement du nom sur le compte.','If you separate, how property is divided depends on your province and marital status, not just the name on the account.')}</p></section>`;
+    }
+  }
 
   /* seuils */
   const be=P.hBal>0?breakeven(r=>{const o=perDollar(P,r);return o.celi-o.hypo;}):null;
@@ -751,62 +905,69 @@ function render(){
   const br=P.hBal>0&&one.reer[bp]!==null?breakeven(r=>{const o=perDollar(P,r);return o.reer[bp]-o.hypo;}):null;
   const facts=[];
   if(be!==null){ const g=P.r-be;
-    facts.push(`Le CELI bat l'hypothèque si vos placements rapportent plus de <b>${pct(be,2)}</b> par an après frais. Votre hypothèse est ${pct(P.r,2)}. `+(Math.abs(g)<.01?'L\'écart est mince : l\'hypothèque offre presque autant, sans risque.':g>0?'L\'avantage du CELI dépend quand même des marchés, celui de l\'hypothèque est certain.':'À ce niveau, rembourser l\'hypothèque rapporte plus, sans risque.')); }
-  if(br!==null) facts.push(`Le REER de ${esc(nm(bp))} bat l'hypothèque à partir de <b>${pct(br,2)}</b> par an après frais.`);
-  [0,1].forEach(p=>{ if(one.reer[p]===null) return; const t0=bracket(P.inc[p],TAX[2026],1).rate+P.acc,t1=P.spousal?Math.min(...P.t1):P.t1[p];
-    const d=one.reer[p]-one.celi;
-    facts.push(`${esc(nm(p))} : ${Math.abs(d)<.01*one.celi?'REER et CELI s\'équivalent':d>0?'le REER dépasse le CELI':'le CELI dépasse le REER'}, car la déduction vaut ${pct(t0)} aujourd'hui et le retrait coûterait ${pct(t1)}${P.refundSpent?', et le remboursement n\'est pas replacé':''}.`); });
+    facts.push(T(`Le CELI bat l'hypothèque si vos placements rapportent plus de <b>${pct(be,2)}</b> par an après frais. Votre hypothèse est ${pct(P.r,2)}. `,`The TFSA beats the mortgage if your investments earn more than <b>${pct(be,2)}</b> a year after fees. Your assumption is ${pct(P.r,2)}. `)
+      +(Math.abs(g)<.01?T('L\'écart est mince : l\'hypothèque offre presque autant, sans risque.','The gap is small: the mortgage offers about as much, without risk.'):g>0?T('L\'avantage du CELI dépend quand même des marchés, celui de l\'hypothèque est certain.','The TFSA\'s edge still depends on markets, while the mortgage\'s is certain.'):T('À ce niveau, rembourser l\'hypothèque rapporte plus, sans risque.','At that level, paying down the mortgage earns more, without risk.'))); }
+  if(br!==null) facts.push(T(`Le REER${solo()?'':' de '+esc(nm(bp))} bat l'hypothèque à partir de <b>${pct(br,2)}</b> par an après frais.`,`The RRSP${solo()?'':' of '+esc(nm(bp))} beats the mortgage from <b>${pct(br,2)}</b> a year after fees.`));
+  [0,1].forEach(p=>{ if(one.reer[p]===null) return; const t0=bracket(P.inc[p],P.tax[2026],1).rate+P.acc,t1=P.spousal?Math.min(...P.t1):P.t1[p];
+    const d=one.reer[p]-one.celi, eq=Math.abs(d)<.01*one.celi;
+    facts.push(T(`${solo()?'REER ou CELI':esc(nm(p))} : ${eq?'REER et CELI s\'équivalent':d>0?'le REER dépasse le CELI':'le CELI dépasse le REER'}, car la déduction vaut ${pct(t0)} aujourd'hui et le retrait coûterait ${pct(t1)}${P.refundSpent?', et le remboursement n\'est pas replacé':''}.`,
+      `${solo()?'RRSP or TFSA':esc(nm(p))}: ${eq?'RRSP and TFSA are about equal':d>0?'the RRSP beats the TFSA':'the TFSA beats the RRSP'}, because the deduction is worth ${pct(t0)} today and the withdrawal would cost ${pct(t1)}${P.refundSpent?', and the refund is not reinvested':''}.`)); });
 
-  const renew=new Date(2026,11+P.hRenew,1).toLocaleDateString('fr-CA',{month:'long',year:'numeric'});
-  const stratRows=[plan,...fixed].map((c,i)=>`<tr class="${i?'':'best'}"><td>${c.name}</td><td>${money(c.g[0]/infl)}</td><td>${money(c.g[1]/infl)}</td><td>${money(c.g[2]/infl)}</td><td>${c.irr===null?'n. d.':pct(c.irr)}</td></tr>`).join('');
+  const renew=new Date(2026,11+P.hRenew,1).toLocaleDateString(loc(),{month:'long',year:'numeric'});
+  const stratRows=[plan,...fixed,...(joint?[joint]:[])].map((c,i)=>`<tr class="${i?'':'best'}"><td>${sname(c.id)}</td><td>${money(c.g[0]/infl)}</td><td>${money(c.g[1]/infl)}</td><td>${money(c.g[2]/infl)}</td><td>${c.irr===null?T('n. d.','n/a'):pct(c.irr)}</td></tr>`).join('');
+  const put=[P.lump>0?money(P.lump)+T(' maintenant',' now'):'',P.monthly>0?money(P.monthly)+T(' par mois',' a month'):''].filter(Boolean).join(T(' et ',' and '));
+  const ul=a=>`<ul>${a.filter(Boolean).map(x=>`<li>${x}</li>`).join('')}</ul>`;
+  const hist=sims[0].hist.map((h,i)=>{ const o=Object.assign({},h); sims.slice(1).forEach(z=>{ for(const k in o) if(k!=='year') o[k]+=z.hist[i][k]; }); return o; });
+  const how=[
+    T('Chaque dollar va à la destination qui vaut le plus à la fin de l\'horizon, après impôt, dans la limite de vos droits. Quand une limite est atteinte, le reste passe à la suivante.','Each dollar goes where it is worth the most at the end of the horizon, after tax, within your available room. When a limit is reached, the rest moves to the next option.'),
+    T('Valeur dans le temps : tout est capitalisé mois par mois jusqu\'à la fin de l\'horizon, puis ramené en dollars d\'aujourd\'hui avec l\'inflation.','Time value of money: everything is compounded month by month to the end of the horizon, then brought back to today\'s dollars using inflation.'),
+    T('Toutes les stratégies sortent la même somme de vos poches. Si l\'hypothèque se termine plus tôt, les versements libérés sont placés.','Every strategy takes the same amount out of your pocket. If the mortgage ends sooner, the freed-up payments are invested.'),
+    T('Hypothèque : composition semestrielle. Au renouvellement, le versement est recalculé pour garder la même date de fin.','Mortgage: compounded semi-annually. At renewal, the payment is recalculated to keep the same end date.'),
+    sep&&T('Comptes séparés : chaque personne utilise seulement son argent, ses droits et son taux d\'impôt. Sa part de l\'hypothèque, du remboursement anticipé permis, de la réserve et du REEE est traitée comme la sienne. L\'argent combiné réunit les mêmes montants dans un seul plan.','Separate accounts: each person uses only their own money, room and tax rate. Their share of the mortgage, the allowed prepayment, the reserve and the RESP is treated as their own. Combined money puts the same amounts into a single plan.'),
+    T('Scénarios aléatoires : chaque mois reçoit un rendement tiré d\'une loi log-normale, dont la médiane à long terme est votre rendement attendu. Le taux au renouvellement, le revenu au retrait et l\'inflation suivent une loi normale. Toutes les stratégies affrontent les mêmes 1 000 scénarios, sans connaître l\'avenir au moment de choisir.','Random scenarios: each month gets a return drawn from a log-normal distribution whose long-term median is your expected return. The renewal rate, income at withdrawal and inflation follow a normal distribution. Every strategy faces the same 1,000 scenarios, without knowing the future when choosing.'),
+    T('Limites des scénarios : les quatre facteurs sont indépendants, les krachs extrêmes sont sous-représentés, et le taux au renouvellement reste le même jusqu\'à la fin du prêt. La volatilité par défaut est un ordre de grandeur usuel, pas une norme officielle.','Scenario limits: the four factors are independent, extreme crashes are under-represented, and the renewal rate stays the same until the loan ends. The default volatility is a common order of magnitude, not an official standard.'),
+    T(`REER : taux marginaux combinés, fédéral et provincial ou territorial (${provName(P.prov)}), de 2026 et 2027, palier par palier. Le remboursement arrive en avril et est replacé, sauf indication contraire.`,`RRSP: combined federal and provincial or territorial marginal rates (${provName(P.prov)}) for 2026 and 2027, bracket by bracket. The refund arrives in April and is reinvested unless you say otherwise.`),
+    P.prov==='BC'&&T('Colombie-Britannique : le calcul utilise l\'exemption de base en vigueur, 13 216 $. La hausse à 32 000 $ promise pour 2027 n\'est pas encore adoptée.','British Columbia: the calculation uses the basic personal amount in force, $13,216. The increase to $32,000 promised for 2027 has not been enacted.'),
+    T('Les remboursements du RAP ne sont pas dans la répartition. S\'ils sont dus, faites-les d\'abord : un versement manqué s\'ajoute à votre revenu imposable.','Home Buyers\' Plan repayments are not in the split. If any are due, make them first: a missed repayment is added to your taxable income.'),
+    T('Le CELIAPP est absent, car il exige généralement de ne pas être propriétaire de son logement.','The FHSA is left out because it generally requires that you not own your home.'),
+    T('Non inclus : récupération de la Pension de la Sécurité de la vieillesse, Supplément de revenu garanti, réductions d\'impôt provinciales pour faible revenu, contributions santé, crédits et allocations provinciales liés au revenu, pénalités hypothécaires, impôt à la revente de placements non enregistrés (remplacé par un impôt annuel estimé).','Not included: Old Age Security clawback, Guaranteed Income Supplement, provincial low-income tax reductions, health premiums, income-tested provincial credits and benefits, mortgage penalties, tax on selling non-registered investments (replaced by an estimated yearly tax).')];
 
   const wasOpen=[...out.querySelectorAll('details')].map(d=>d.open);
   out.innerHTML=typo(
-  (D.touched?'':`<p class="sample">Ce sont des chiffres d'exemple. Remplacez-les par les vôtres pour obtenir votre résultat.</p>`)+
-  `<section class="answer"><h2>${esc(head)}</h2><p>${esc(sub)}</p><div class="plan">${blocks.join('')}</div></section>
-  <section><h2>Ce que deviennent 1 000 $ dans ${P.years} ans</h2><p>Après impôt, ${unit}. Le pourcentage est le rendement annuel net équivalent.</p>
-   <div class="bars">${opts.map(o=>`<div class="bar"><span class="name">${esc(o.name)}</span><div class="track"><div class="fill" style="width:calc((100% - 84px)*${(o.f/mx).toFixed(4)});background:var(${o.c})"></div><b>${money(1000*o.f/infl)}</b></div><small>${pct(Math.pow(o.f,1/P.years)-1)} par an. ${esc(o.note)}</small></div>`).join('')}</div></section>
-  <section><h2>Selon le rendement de vos placements</h2><p>Valeur de 1 000 $ dans ${P.years} ans, après impôt, ${unit}.</p><div id="chart"></div><ul class="facts">${facts.map(f=>`<li>${f}</li>`).join('')}</ul></section>
-  <section><h2>Comparer les stratégies sur ${P.years} ans</h2><p>Valeur finale après impôt de tout l'argent placé (${[P.lump>0?money(P.lump)+' maintenant':'',P.monthly>0?money(P.monthly)+' par mois':''].filter(Boolean).join(' et ')}), ${unit}. Chaque stratégie prend d'abord la part employeur${P.reeeCap?', les subventions REEE':''}${P.debts.length?' et les dettes coûteuses':''}.</p>
-   <div class="scroll"><table><thead><tr><th>Stratégie</th><th>Marchés faibles<br>(${pct(P.r-.02)})</th><th>Attendu<br>(${pct(P.r)})</th><th>Marchés forts<br>(${pct(P.r+.02)})</th><th>Rendement<br>annuel</th></tr></thead><tbody>${stratRows}</tbody></table></div></section>
+  (D.touched?'':`<p class="sample">${T('Ce sont des chiffres d\'exemple. Remplacez-les par les vôtres pour obtenir votre résultat.','These are example numbers. Replace them with yours to get your own result.')}</p>`)+
+  `<section class="answer"><h2>${esc(head)}</h2><p>${esc(sub)}</p>${answer}</section>
+  ${versus}
+  <section><h2>${T(`Ce que deviennent 1 000 $ ${inY}`,`What $1,000 becomes ${inY}`)}</h2><p>${T(`Après impôt, ${unit}. Le pourcentage est le rendement annuel net équivalent.`,`After tax, ${unit}. The percentage is the equivalent net annual return.`)}</p>
+   <div class="bars">${opts.map(o=>`<div class="bar"><span class="name">${esc(o.name)}</span><div class="track"><div class="fill" style="width:calc((100% - 84px)*${(o.f/mx).toFixed(4)});background:var(${o.c})"></div><b>${money(1000*o.f/infl)}</b></div><small>${pct(Math.pow(o.f,1/P.years)-1)} ${T('par an','a year')}. ${esc(o.note)}</small></div>`).join('')}</div></section>
+  <section><h2>${T('Selon le rendement de vos placements','Depending on your investment return')}</h2><p>${T(`Valeur de 1 000 $ ${inY}, après impôt, ${unit}.`,`Value of $1,000 ${inY}, after tax, ${unit}.`)}</p><div id="chart"></div><ul class="facts">${facts.map(f=>`<li>${f}</li>`).join('')}</ul></section>
+  <section><h2>${T(`Comparer les stratégies sur ${Y} ans`,`Comparing strategies over ${Y} ${Y===1?'year':'years'}`)}</h2><p>${T(`Valeur finale après impôt de tout l'argent placé (${put}), ${unit}. Chaque stratégie prend d'abord la part employeur${P.reeeCap?', les subventions REEE':''}${P.debts.length?' et les dettes coûteuses':''}.`,`Final after-tax value of all the money put in (${put}), ${unit}. Every strategy takes the employer match first${P.reeeCap?', plus RESP grants':''}${P.debts.length?' and expensive debts':''}.`)}${sep?T(' Les quatre premières lignes additionnent vos deux comptes séparés.',' The first four rows add up your two separate accounts.'):''}</p>
+   <div class="scroll"><table><thead><tr><th>${T('Stratégie','Strategy')}</th><th>${T('Marchés faibles','Weak markets')}<br>(${pct(P.r-.02)})</th><th>${T('Attendu','Expected')}<br>(${pct(P.r)})</th><th>${T('Marchés forts','Strong markets')}<br>(${pct(P.r+.02)})</th><th>${T('Rendement<br>annuel','Annual<br>return')}</th></tr></thead><tbody>${stratRows}</tbody></table></div></section>
   <section id="mc" aria-live="off"></section>
-  <section><h2>Dates à surveiller</h2><dl class="dates">
-   <dt>31 décembre 2026</dt><dd>Un retrait du CELI prévu bientôt ? Faites-le avant cette date : les droits reviennent dès le 1er janvier plutôt qu'un an plus tard.${P.reeeCap?' Dernier jour pour les subventions REEE de 2026.':''}${P.hBal>0?' Si votre privilège de remboursement anticipé suit l\'année civile, c\'est aussi la fin de celui de 2026.':''}</dd>
-   <dt>1er janvier 2027</dt><dd>7 500 $ de nouveaux droits CELI par personne.</dd>
-   <dt>1er mars 2027</dt><dd>Dernier jour pour un REER déductible en 2026.</dd>
-   ${P.hBal>0&&P.hRenew>0&&P.hRenew<S.end?`<dt>${renew}</dt><dd>Renouvellement de l'hypothèque : vous pouvez rembourser n'importe quel montant sans pénalité. Négociez le taux quelques mois avant.</dd>`:''}</dl></section>
-  <section><details class="more"><summary>Année par année</summary><p class="disc">Répartition calculée, en dollars de l'année. Le REER est montré après l'impôt prévu au retrait.</p><div class="scroll"><table><thead><tr><th>Fin de</th><th>CELI</th><th>REER net</th>${P.reeeCap?'<th>REEE</th>':''}<th>Non enregistré</th><th>Hypothèque</th>${P.debts.length?'<th>Dettes</th>':''}</tr></thead><tbody>${sim.hist.map(h=>`<tr><td>${2026+h.year}</td><td>${money(h.celi)}</td><td>${money(h.reer)}</td>${P.reeeCap?`<td>${money(h.reee)}</td>`:''}<td>${money(h.autre)}</td><td>${money(h.hypo)}</td>${P.debts.length?`<td>${money(h.dettes)}</td>`:''}</tr>`).join('')}</tbody></table></div></details>
-  <details class="more"><summary>Comment le calcul fonctionne</summary><ul>
-   <li>Chaque dollar va à la destination qui vaut le plus à la fin de l'horizon, après impôt, dans la limite de vos droits. Quand une limite est atteinte, le reste passe à la suivante.</li>
-   <li>Valeur dans le temps : tout est capitalisé mois par mois jusqu'à la fin de l'horizon, puis ramené en dollars d'aujourd'hui avec l'inflation.</li>
-   <li>Toutes les stratégies sortent la même somme de vos poches. Si l'hypothèque se termine plus tôt, les versements libérés sont placés.</li>
-   <li>Hypothèque : composition semestrielle. Au renouvellement, le versement est recalculé pour garder la même date de fin.</li>
-   <li>Scénarios aléatoires : chaque mois reçoit un rendement tiré d'une loi log-normale, dont la médiane à long terme est votre rendement attendu. Le taux au renouvellement, le revenu au retrait et l'inflation suivent une loi normale. Toutes les stratégies affrontent les mêmes 1 000 scénarios, sans connaître l'avenir au moment de choisir.</li>
-   <li>Limites des scénarios : les quatre facteurs sont indépendants, les krachs extrêmes sont sous-représentés, et le taux au renouvellement reste le même jusqu'à la fin du prêt. La volatilité par défaut est un ordre de grandeur usuel, pas une norme officielle.</li>
-   <li>REER : taux marginaux combinés fédéral et Québec de 2026 et 2027, palier par palier. Le remboursement arrive en avril et est replacé, sauf indication contraire.</li>
-   <li>Les remboursements du RAP ne sont pas dans la répartition. S'ils sont dus, faites-les d'abord : un versement manqué s'ajoute à votre revenu imposable.</li>
-   <li>Le CELIAPP est absent, car il exige généralement de ne pas être propriétaire de son logement.</li>
-   <li>Non inclus : récupération de la Pension de la Sécurité de la vieillesse, Supplément de revenu garanti, crédits liés au revenu (sauf l'estimation pour l'Allocation canadienne pour enfants), pénalités hypothécaires, impôt à la revente de placements non enregistrés (remplacé par un impôt annuel estimé).</li>
-  </ul></details></section>
-  <section><p class="disc">Estimation fondée sur vos hypothèses, pas un conseil financier personnalisé. Les rendements des marchés ne sont pas garantis. Validez vos droits dans Mon dossier de l'ARC et vos conditions hypothécaires auprès du prêteur avant de bouger de l'argent.</p></section>`);
+  <section><h2>${T('Dates à surveiller','Dates to watch')}</h2><dl class="dates">
+   <dt>${dec}</dt><dd>${T('Un retrait du CELI prévu bientôt ? Faites-le avant cette date : les droits reviennent dès le 1er janvier plutôt qu\'un an plus tard.','Planning a TFSA withdrawal soon? Do it before this date: the room comes back on January 1 instead of a year later.')}${P.reeeCap?T(' Dernier jour pour les subventions REEE de 2026.',' Last day for 2026 RESP grants.'):''}${P.hBal>0?T(' Si votre privilège de remboursement anticipé suit l\'année civile, c\'est aussi la fin de celui de 2026.',' If your prepayment privilege follows the calendar year, the 2026 one also ends here.'):''}</dd>
+   <dt>${jan}</dt><dd>${T('7 500 $ de nouveaux droits CELI par personne.','$7,500 of new TFSA room per person.')}</dd>
+   <dt>${mar}</dt><dd>${T('Dernier jour pour un REER déductible en 2026.','Last day for an RRSP contribution deductible in 2026.')}</dd>
+   ${P.hBal>0&&P.hRenew>0&&P.hRenew<S.end?`<dt>${renew}</dt><dd>${T('Renouvellement de l\'hypothèque : vous pouvez rembourser n\'importe quel montant sans pénalité. Négociez le taux quelques mois avant.','Mortgage renewal: you can pay down any amount without a penalty. Negotiate the rate a few months ahead.')}</dd>`:''}</dl></section>
+  <section><details class="more"><summary>${T('Année par année','Year by year')}</summary><p class="disc">${T('Répartition calculée, en dollars de l\'année. Le REER est montré après l\'impôt prévu au retrait.','Calculated mix, in each year\'s dollars. The RRSP is shown after the tax expected at withdrawal.')}</p><div class="scroll"><table><thead><tr><th>${T('Fin de','End of')}</th><th>${n.celi}</th><th>${T('REER net','Net RRSP')}</th>${P.reeeCap?`<th>${n.reee}</th>`:''}<th>${T('Non enregistré','Non-registered')}</th><th>${n.hypo}</th>${P.debts.length?`<th>${T('Dettes','Debts')}</th>`:''}</tr></thead><tbody>${hist.map(h=>`<tr><td>${2026+h.year}</td><td>${money(h.celi)}</td><td>${money(h.reer)}</td>${P.reeeCap?`<td>${money(h.reee)}</td>`:''}<td>${money(h.autre)}</td><td>${money(h.hypo)}</td>${P.debts.length?`<td>${money(h.dettes)}</td>`:''}</tr>`).join('')}</tbody></table></div></details>
+  <details class="more"><summary>${T('Comment le calcul fonctionne','How the calculation works')}</summary>${ul(how)}</details></section>
+  <section><p class="disc">${T('Estimation fondée sur vos hypothèses, pas un conseil financier personnalisé. Les rendements des marchés ne sont pas garantis. Validez vos droits dans Mon dossier de l\'ARC et vos conditions hypothécaires auprès du prêteur avant de bouger de l\'argent.','An estimate based on your assumptions, not personalized financial advice. Market returns are not guaranteed. Confirm your room in CRA My Account and your mortgage terms with your lender before moving any money.')}</p></section>`);
   [...out.querySelectorAll('details')].forEach((d,i)=>{ if(wasOpen[i]) d.open=true; });
   drawChart(P,bp,infl);
-  startMC(P,C,unit);
+  startMC(J,C,unit);
 }
 
 /* ---------- Affichage de l'analyse stochastique ---------- */
-let mcRun=0, mcLast='';
 function startMC(P,C,unit){
   const me=++mcRun, host=document.getElementById('mc');
-  const title='<h2>Et si l\'avenir est différent ?</h2>';
-  if(!C[0].sim.flows.some(x=>x>0)){ host.remove(); mcLast=''; return; }
-  host.innerHTML=typo(title+`<p class="mcwait" role="status">Calcul de ${nf(MC_N)} scénarios…</p>`)+`<div class="stale">${mcLast}</div>`;
+  const title=`<h2>${T('Et si l\'avenir est différent ?','What if the future turns out differently?')}</h2>`, wait=T(`Calcul de ${nf(MC_N)} scénarios…`,`Running ${nf(MC_N)} scenarios…`);
+  if(!C[0].sims.some(z=>z.flows.some(x=>x>0))){ host.remove(); mcLast=''; return; }
+  host.innerHTML=typo(title+`<p class="mcwait" role="status">${wait}</p>`)+`<div class="stale">${mcLast}</div>`;
   const it=monteCarlo(P,C,D.real), msg=host.querySelector('.mcwait');
   const step=()=>{
     if(me!==mcRun) return;
     const t0=performance.now(); let q;
     do{ q=it.next(); }while(!q.done&&performance.now()-t0<14);
-    if(!q.done){ msg.textContent=`Calcul de ${nf(MC_N)} scénarios… ${Math.floor(q.value*100)} %`; setTimeout(step,0); return; }
+    if(!q.done){ msg.textContent=`${wait} ${pct(Math.floor(q.value*100)/100,0)}`; setTimeout(step,0); return; }
     mcLast=typo(mcHTML(q.value,P,unit)); host.innerHTML=typo(title)+mcLast;
   };
   setTimeout(step,350);
@@ -814,56 +975,72 @@ function startMC(P,C,unit){
 const approx=v=>{ const a=Math.abs(v), k=a>=100000?1000:a>=5000?100:10; return money(Math.round(v/k)*k); };
 const signed=v=>(Math.round(v/10)>0?'+':'')+approx(v).replace('-','−');
 function mcHTML(m,P,unit){
-  const col={plan:'--ink2',celi:'--celi',reer:'--reer',hypo:'--hypo'}, q=s=>`« ${s} »`;
+  const col={joint:'--autre',plan:'--ink2',celi:'--celi',reer:'--reer',hypo:'--hypo'}, A=quote(sname(m.Aid)), B=quote(sname(m.Bid));
   const hi=Math.max(...m.rows.map(x=>x.q[2])), lo=Math.min(0,...m.rows.map(x=>x.q[0])), X=v=>((v-lo)/(hi-lo||1)*100).toFixed(2);
   const rows=[m.rows[0],...m.rows.slice(1).sort((a,b)=>b.q[1]-a.q[1])];
-  const pc=Math.round(m.win*100), top=m.factors[0];
-  const verdict=pc>=45&&pc<=55?'C\'est presque pile ou face.':pc>=80?'L\'avantage est solide.':pc<=20?`${q(m.B)} est nettement plus sûr.`:pc>55?'L\'avantage est réel, mais pas garanti.':`${q(m.B)} l'emporte plus souvent.`;
+  const pc=Math.round(m.win*100), top=m.factors[0], P100=x=>pct(Math.round(x*100)/100,0);
+  const verdict=pc>=45&&pc<=55?T('C\'est presque pile ou face.','That is close to a coin toss.'):pc>=80?T('L\'avantage est solide.','The edge is solid.'):pc<=20?T(`${B} est nettement plus sûr.`,`${B} is clearly the safer choice.`):pc>55?T('L\'avantage est réel, mais pas garanti.','The edge is real, but not guaranteed.'):T(`${B} l'emporte plus souvent.`,`${B} wins more often.`);
   const fl=Math.min(0,...m.factors.map(f=>f.lo)), fh=Math.max(0,...m.factors.map(f=>f.hi)), Y=v=>(v-fl)/(fh-fl||1)*100;
   const seg=(a,b,c,r)=>b-a>.01?`<i class="rng" style="left:${a.toFixed(2)}%;width:${(b-a).toFixed(2)}%;background:var(${c});border-radius:${r}"></i>`:'';
   const tor=m.factors.map(f=>{ const z=Y(0),a=Y(f.lo),b=Y(f.hi);
-    return `<div class="bar"><span class="name">${f.name}</span><div class="lane">${seg(a,Math.min(b,z),col[m.Bid],b>z?'4px 0 0 4px':'4px')}${seg(Math.max(a,z),b,col[m.Aid],a<z?'0 4px 4px 0':'4px')}<i class="zero" style="left:${z.toFixed(2)}%"></i></div><small>${f.hi-f.lo<20?'Presque aucun effet sur l\'écart.':`Écart de ${signed(f.lo)} à ${signed(f.hi)}`}</small></div>`; }).join('');
-  return `<p class="lead">Sur ${nf(MC_N)} scénarios tirés au hasard, ${q(m.A)} bat ${q(m.B)} <b>${pc} % du temps</b>. ${verdict}</p>
-   <h3>Valeur finale selon la stratégie</h3><p class="note">La barre couvre 8 scénarios sur 10, le trait marque la médiane. Après impôt, ${unit}.</p>
-   <div class="bars">${rows.map(x=>`<div class="bar"><span class="name">${x.name}</span><div class="lane"><i class="rng" style="left:${X(x.q[0])}%;width:${((x.q[2]-x.q[0])/(hi-lo||1)*100).toFixed(2)}%;background:var(${col[x.id]})"></i><i class="med" style="left:${X(x.q[1])}%"></i></div><small>De ${approx(x.q[0])} à ${approx(x.q[2])}, médiane ${approx(x.q[1])}</small></div>`).join('')}</div>
-   <div class="scroll"><table><thead><tr><th>Stratégie</th><th>Scénario faible<br>(1 sur 10 fait pire)</th><th>Médiane</th><th>Scénario fort<br>(1 sur 10 fait mieux)</th><th>Chances de battre<br>${q(m.B)}</th></tr></thead><tbody>${rows.map((x,i)=>`<tr class="${i?'':'best'}"><td>${x.name}</td><td>${approx(x.q[0])}</td><td>${approx(x.q[1])}</td><td>${approx(x.q[2])}</td><td>${x.id===m.Bid?'':Math.round(x.win*100)+' %'}</td></tr>`).join('')}</tbody></table></div>
-   <h3>Ce qui pèse le plus sur la décision</h3><p class="note">Écart entre ${q(m.A)} et ${q(m.B)} quand un seul facteur varie, dans 8 scénarios sur 10. À droite du trait, ${q(m.A)} gagne; à gauche, ${q(m.B)}.</p>
+    return `<div class="bar"><span class="name">${fname(f.k)}</span><div class="lane">${seg(a,Math.min(b,z),col[m.Bid],b>z?'4px 0 0 4px':'4px')}${seg(Math.max(a,z),b,col[m.Aid],a<z?'0 4px 4px 0':'4px')}<i class="zero" style="left:${z.toFixed(2)}%"></i></div><small>${f.hi-f.lo<20?T('Presque aucun effet sur l\'écart.','Almost no effect on the gap.'):T(`Écart de ${signed(f.lo)} à ${signed(f.hi)}`,`Gap from ${signed(f.lo)} to ${signed(f.hi)}`)}</small></div>`; }).join('');
+  return `<p class="lead">${T(`Sur ${nf(MC_N)} scénarios tirés au hasard, ${A} bat ${B} <b>${pc} % du temps</b>.`,`Across ${nf(MC_N)} random scenarios, ${A} beats ${B} <b>${pc}% of the time</b>.`)} ${verdict}${m.joint===undefined?'':' '+(m.joint>.005?T(`L'argent combiné fait mieux que les comptes séparés dans ${P100(m.joint)} des scénarios.`,`Combined money does better than separate accounts in ${P100(m.joint)} of scenarios.`):T('L\'argent combiné ne fait pas mieux que les comptes séparés.','Combined money does no better than separate accounts.'))}</p>
+   <h3>${T('Valeur finale selon la stratégie','Final value by strategy')}</h3><p class="note">${T(`La barre couvre 8 scénarios sur 10, le trait marque la médiane. Après impôt, ${unit}.`,`The bar covers 8 scenarios out of 10, the line marks the median. After tax, ${unit}.`)}</p>
+   <div class="bars">${rows.map(x=>`<div class="bar"><span class="name">${sname(x.id)}</span><div class="lane"><i class="rng" style="left:${X(x.q[0])}%;width:${((x.q[2]-x.q[0])/(hi-lo||1)*100).toFixed(2)}%;background:var(${col[x.id]})"></i><i class="med" style="left:${X(x.q[1])}%"></i></div><small>${T(`De ${approx(x.q[0])} à ${approx(x.q[2])}, médiane ${approx(x.q[1])}`,`${approx(x.q[0])} to ${approx(x.q[2])}, median ${approx(x.q[1])}`)}</small></div>`).join('')}</div>
+   <div class="scroll"><table><thead><tr><th>${T('Stratégie','Strategy')}</th><th>${T('Scénario faible<br>(1 sur 10 fait pire)','Weak scenario<br>(1 in 10 does worse)')}</th><th>${T('Médiane','Median')}</th><th>${T('Scénario fort<br>(1 sur 10 fait mieux)','Strong scenario<br>(1 in 10 does better)')}</th><th>${T('Chances de battre','Chance of beating')}<br>${B}</th></tr></thead><tbody>${rows.map((x,i)=>`<tr class="${i?'':'best'}"><td>${sname(x.id)}</td><td>${approx(x.q[0])}</td><td>${approx(x.q[1])}</td><td>${approx(x.q[2])}</td><td>${x.id===m.Bid?'':P100(x.win)}</td></tr>`).join('')}</tbody></table></div>
+   <h3>${T('Ce qui pèse le plus sur la décision','What weighs most on the decision')}</h3><p class="note">${T(`Écart entre ${A} et ${B} quand un seul facteur varie, dans 8 scénarios sur 10. À droite du trait, ${A} gagne; à gauche, ${B}. Plus la barre est large, plus le facteur compte.`,`Gap between ${A} and ${B} when only one factor varies, in 8 scenarios out of 10. Right of the line, ${A} wins; left of it, ${B}. The wider the bar, the more the factor matters.`)}</p>
    <div class="bars">${tor}</div>
-   <p class="note">${top&&top.hi-top.lo>=20?`Le facteur le plus important est « ${top.name.toLowerCase()} ». `:''}Tous les facteurs ensemble donnent un écart de ${signed(m.gap[0])} à ${signed(m.gap[2])}, médiane ${signed(m.gap[1])}. L'ampleur des variations se règle dans « Incertitude des scénarios ».</p>`;
+   <p class="note">${top&&top.hi-top.lo>=20?T(`Le facteur le plus important est « ${fname(top.k).toLowerCase()} ». `,`The most important factor is “${fname(top.k).toLowerCase()}”. `).replace('reer','REER').replace('rrsp','RRSP'):''}${T(`Tous les facteurs ensemble donnent un écart de ${signed(m.gap[0])} à ${signed(m.gap[2])}, médiane ${signed(m.gap[1])}. L'ampleur des variations se règle dans « Incertitude des scénarios ».`,`All factors together give a gap from ${signed(m.gap[0])} to ${signed(m.gap[2])}, median ${signed(m.gap[1])}. Adjust the size of the swings under “Scenario uncertainty”.`)}</p>`;
 }
 
 function drawChart(P,bp,infl){
   const host=document.getElementById('chart'), W=Math.max(320,host.clientWidth||720), H=W<500?270:310, m={l:64,r:W<500?12:112,t:14,b:44};
   const xs=[]; for(let i=0;i<=40;i++) xs.push(i*.0025);
   const data=xs.map(r=>perDollar(P,r));
-  const series=[['CELI','--celi',o=>o.celi],['REER, '+nm(bp),'--reer',o=>o.reer[bp]],['Hypothèque','--hypo',o=>o.hypo]]
+  const series=[[N().celi,'--celi',o=>o.celi],[N().reer+suf(bp),'--reer',o=>o.reer[bp]],[N().hypo,'--hypo',o=>o.hypo]]
     .filter(s=>data[0]&&s[2](data[0])!==null).map(([n,c,f])=>({n,c,v:data.map(o=>1000*f(o)/infl)}));
   const top=Math.max(...series.flatMap(s=>s.v)), raw=top/4, mag=Math.pow(10,Math.floor(Math.log10(raw))), step=[1,2,2.5,5,10].map(k=>k*mag).find(k=>k>=raw), ymax=step*Math.ceil(top/step);
   const x=r=>m.l+r/.1*(W-m.l-m.r), y=v=>H-m.b-v/ymax*(H-m.t-m.b);
   let g='';
   for(let v=0;v<=ymax+1e-6;v+=step) g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${m.l-8}" y="${y(v)+4}" text-anchor="end">${money(v)}</text>`;
-  for(let i=0;i<=10;i+=2) g+=`<text x="${x(i/100)}" y="${H-m.b+19}" text-anchor="middle">${i} %</text>`;
-  g+=`<text x="${(m.l+W-m.r)/2}" y="${H-4}" text-anchor="middle">Rendement annuel après frais</text>`;
+  for(let i=0;i<=10;i+=2) g+=`<text x="${x(i/100)}" y="${H-m.b+19}" text-anchor="middle">${pct(i/100,0)}</text>`;
+  g+=`<text x="${(m.l+W-m.r)/2}" y="${H-4}" text-anchor="middle">${T('Rendement annuel après frais','Annual return after fees')}</text>`;
   const rx=Math.max(0,Math.min(.1,P.r));
-  g+=`<line x1="${x(rx)}" x2="${x(rx)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--ink2)"/><text x="${x(rx)-7}" y="${m.t+10}" text-anchor="end">Votre hypothèse</text>`;
+  g+=`<line x1="${x(rx)}" x2="${x(rx)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--ink2)"/><text x="${x(rx)-7}" y="${m.t+10}" text-anchor="end">${T('Votre hypothèse','Your assumption')}</text>`;
   series.forEach(s=>{ g+=`<path d="M${s.v.map((v,i)=>x(xs[i]).toFixed(1)+','+y(v).toFixed(1)).join('L')}" fill="none" stroke="var(${s.c})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; });
   if(W>=500){ const e=series.map(s=>({n:s.n,y:y(s.v[40])})).sort((a,b)=>a.y-b.y); if(e.every((q,i)=>!i||q.y-e[i-1].y>16)) e.forEach(q=>g+=`<text x="${W-m.r+8}" y="${q.y+4}">${esc(q.n.split(',')[0])}</text>`); }
   g+=`<g id="hair" style="display:none"><line y1="${m.t}" y2="${H-m.b}" stroke="var(--ink)"/>${series.map(s=>`<circle r="4.5" fill="var(${s.c})" stroke="var(--sheet)" stroke-width="2"/>`).join('')}</g>`;
-  host.innerHTML=`<div class="legend">${series.map(s=>`<span><i style="background:var(${s.c})"></i>${esc(s.n)}</span>`).join('')}</div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="Valeur de 1 000 $ selon le rendement. Flèches gauche et droite pour lire les valeurs.">${g}</svg><div class="tip"></div></div>`;
+  host.innerHTML=`<div class="legend">${series.map(s=>`<span><i style="background:var(${s.c})"></i>${esc(s.n)}</span>`).join('')}</div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="${T('Valeur de 1 000 $ selon le rendement. Flèches gauche et droite pour lire les valeurs.','Value of $1,000 by return. Use the left and right arrow keys to read values.')}">${g}</svg><div class="tip"></div></div>`;
   const svg=host.querySelector('svg'),tip=host.querySelector('.tip'),hair=host.querySelector('#hair'); let cur=Math.round(rx/.0025);
   const at=i=>{ cur=Math.max(0,Math.min(40,i)); const X=x(xs[cur]); hair.style.display=''; hair.querySelector('line').setAttribute('x1',X); hair.querySelector('line').setAttribute('x2',X);
     hair.querySelectorAll('circle').forEach((c,j)=>{c.setAttribute('cx',X);c.setAttribute('cy',y(series[j].v[cur]));});
-    tip.innerHTML=`Rendement ${pct(xs[cur],2)}<br>`+series.map(s=>`<i style="background:var(${s.c})"></i><b>${money(s.v[cur])}</b> ${esc(s.n)}`).join('<br>');
+    tip.innerHTML=`${T('Rendement','Return')} ${pct(xs[cur],2)}<br>`+series.map(s=>`<i style="background:var(${s.c})"></i><b>${money(s.v[cur])}</b> ${esc(s.n)}`).join('<br>');
     tip.style.display='block'; const tw=tip.offsetWidth; tip.style.left=(X+14+tw>W?Math.max(0,X-14-tw):X+14)+'px'; tip.style.top='26px'; };
   const off=()=>{hair.style.display='none';tip.style.display='none';};
   svg.addEventListener('pointermove',e=>{const b=svg.getBoundingClientRect(); at(Math.round(((e.clientX-b.left)/b.width*W-m.l)/(W-m.l-m.r)*40));});
   svg.addEventListener('pointerleave',off); svg.addEventListener('blur',off); svg.addEventListener('focus',()=>{ if(svg.matches(':focus-visible')) at(cur); });
   svg.addEventListener('keydown',e=>{ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();at(cur+(e.key==='ArrowRight'?1:-1));} });
 }
-form(); render(); vaultUI();
+/* ---------- Textes fixes et changement de langue ---------- */
+let jumpOn=false;
+function statics(){
+  document.documentElement.lang=loc(); document.title=T('CELI, REER ou hypothèque','TFSA, RRSP or mortgage');
+  $('h1').textContent=T('CELI, REER ou hypothèque\u00a0: où mettre votre argent','TFSA, RRSP or mortgage: where to put your money');
+  $('intro').textContent=T('Les résultats changent pendant que vous tapez. Vos chiffres ne quittent pas cet appareil.','Results update as you type. Your numbers never leave this device.');
+  $('print').textContent=T('Imprimer','Print'); $('reset').textContent=T('Remettre l\'exemple','Reset to example');
+  $('l2').querySelector('span').textContent=T('Confirmez le mot de passe','Confirm the password');
+  document.querySelectorAll('[data-lang]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.lang===LANG));
+  jumpText();
+}
+function jumpText(){ const j=$('jump'); j.textContent=jumpOn?T('Modifier les chiffres','Edit the numbers'):T('Voir les résultats','See the results'); j.href=jumpOn?'#form':'#out'; }
+function setLang(l){
+  if(l===LANG) return; LANG=l; store.set(LKEY,l);
+  try{ const u=new URL(location.href); u.searchParams.set('lang',l); history.replaceState(null,'',u); }catch(e){}
+  relabel(D); mcLast=''; statics(); form(); render(); vaultUI();
+}
+statics(); form(); render(); vaultUI();
 if(store.get(VAULT)) askUnlock();
-const jump=document.getElementById('jump');
-new IntersectionObserver(e=>{const on=e[0].isIntersecting; jump.textContent=on?'Modifier les chiffres':'Voir les résultats'; jump.href=on?'#form':'#out';},{rootMargin:'0px 0px -50% 0px'}).observe(out);
+new IntersectionObserver(e=>{ jumpOn=e[0].isIntersecting; jumpText(); },{rootMargin:'0px 0px -50% 0px'}).observe(out);
 let lastW=out.clientWidth; new ResizeObserver(()=>{ if(out.clientWidth!==lastW){lastW=out.clientWidth;later();} }).observe(out);
 </script>
 </body>
