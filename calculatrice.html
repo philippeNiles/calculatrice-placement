@@ -481,6 +481,161 @@ function perDollar(P,r){
   return out;
 }
 function breakeven(f){ let a=-.02,b=.2; if(f(a)*f(b)>0) return null; for(let i=0;i<60;i++){const m=(a+b)/2; f(a)*f(m)<=0?b=m:a=m;} return (a+b)/2; }
+
+/* ---------- Mode retraité ----------
+   Tout est en dollars d'aujourd'hui (2026), une étape par année. Les paliers, prestations et crédits sont donc supposés suivre l'inflation.
+   Sources : canada.ca (SV et SRG, octobre à décembre 2026), taxtips.ca (crédits 2026, facteurs FERR), Finances Québec (crédits 2026). */
+const FED26=[[0,0],[16452,.14],[58523,.205],[117045,.26],[181440,.2929],[258482,.33]];
+const OAS26=762.50*12, OAS75=838.75*12, CLAW=95323;
+const GIS={single:[23112/2,1138.90*12-23112/2], couple:[30528/4,685.56*12-30528/4]};
+const AGEF=[9208,46432,2000];                       // crédit d'âge fédéral, seuil, revenu de pension
+const SEN={AB:[6345,47234,1753,.08],BC:[5927,44119,1000,.056],MB:[3728,27749,1000,.108],NB:[6158,45844,1000,.094],NL:[7142,39138,1000,.087],NS:[5826,30828,1173,.0879],
+  NT:[8902,46432,1000,.059],NU:[12550,46432,2000,.04],ON:[6342,47210,1796,.0505],PE:[6510,36600,1000,.095],SK:[5901,43927,1000,.105,2569],YT:[9208,46432,2000,.064]};
+const QCS={age:3986,seul:2172,pension:3541,seuil:42955,taux:.1875,credit:.14};
+const FERR=[.0528,.054,.0553,.0567,.0582,.0598,.0617,.0636,.0658,.0682,.0708,.0738,.0771,.0808,.0851,.0899,.0955,.1021,.1099,.1192,.1306,.1449,.1634,.1879,.2];
+const ferrMin=a=>a<71?0:FERR[Math.min(a-71,24)];
+const integ=(tab,x)=>{ let t=0; for(let i=0;i<tab.length&&x>tab[i][0];i++) t+=tab[i][1]*(Math.min(x,i+1<tab.length?tab[i+1][0]:Infinity)-tab[i][0]); return t; };
+
+// Impôt, récupération de la SV et SRG d'une année. c = revenus fixes de l'année, d = retraits REER/FERR par personne
+function tally(P,c,d){
+  const L=P.ppl, n=[0,0], el=[0,0], qc=P.prov==='QC', coef=qc?.835:1;
+  let J=0;
+  for(const p of L){ n[p]=Math.max(0,c.cpp[p]+c.pen[p]+c.oas[p]+c.nrInc+d[p]-c.ded[p]); el[p]=c.pen[p]+(c.ageD[p]>=65?d[p]:0); J+=Math.max(0,n[p]-c.oas[p]); }
+  // Supplément de revenu garanti (non imposable)
+  let gis=0; const got=L.filter(p=>c.fr[p]>0);
+  for(const p of got){
+    let g;
+    if(L.length===1) g=Math.max(0,GIS.single[0]-.5*J)+Math.max(0,GIS.single[1]-.25*Math.max(0,J-2000));
+    else if(got.length===2) g=Math.max(0,GIS.couple[0]-.25*J)+Math.max(0,GIS.couple[1]-.125*Math.max(0,J-4000));
+    else g=Math.max(0,GIS.single[0]-.25*Math.max(0,J-OAS26))+Math.max(0,GIS.single[1]-.125*Math.max(0,J-4000));
+    gis+=g*c.fr[p];
+  }
+  const calc=(m,e)=>{
+    let tax=0, claw=0, fam=0, qcr=0; const prov=[0,0];
+    for(const p of L){
+      const cl=Math.min(c.oas[p],.15*Math.max(0,m[p]-CLAW)), x=m[p]-cl, old=c.ageD[p]>=65; claw+=cl; fam+=x;
+      const cr=(old?Math.max(0,AGEF[0]-.15*Math.max(0,x-AGEF[1])):0)+Math.min(AGEF[2],e[p]), f=integ(FED26,x);
+      tax+=coef*Math.max(0,f-.14*cr);
+      prov[p]=integ(P.tax[2026],x)-coef*f;
+      if(qc) qcr+=(old?QCS.age:0)+Math.min(QCS.pension,1.25*e[p]);
+      else{ const s=SEN[P.prov]; prov[p]-=s[3]*((old?Math.max(0,s[0]-.15*Math.max(0,x-s[1]))+(s[4]||0):0)+Math.min(s[2],e[p])); }
+    }
+    if(qc){ if(L.length===1) qcr+=QCS.seul; tax+=Math.max(0,L.reduce((a,p)=>a+prov[p],0)-QCS.credit*Math.max(0,qcr-QCS.taux*Math.max(0,fam-QCS.seuil))); }
+    else for(const p of L) tax+=Math.max(0,prov[p]);
+    return {tax,claw};
+  };
+  let best=calc(n,el);
+  if(L.length===2&&n[0]!==n[1]){ // fractionnement du revenu de pension
+    const h=n[0]>n[1]?0:1, l=1-h, top=Math.min(.5*el[h],(n[h]-n[l])/2);
+    if(top>1) for(const s of [.5,1]){ const m=n.slice(), e=el.slice(), q=top*s; m[h]-=q; e[h]-=q; m[l]+=q; e[l]+=q; const r=calc(m,e); if(r.tax+r.claw<best.tax+best.claw) best=r; }
+  }
+  const base=L.reduce((a,p)=>a+c.cpp[p]+c.pen[p]+c.oas[p],0);
+  return {tax:best.tax,claw:best.claw,gis,base,cash:base+gis+d[0]+d[1]-best.tax-best.claw};
+}
+
+// Versements et solde hypothécaires par année, en dollars d'aujourd'hui, après un remboursement immédiat
+function mortgageYears(P,extra){
+  const S=schedule(P), pay=[0], bal=[Math.max(0,P.hBal-extra)]; let b=bal[0];
+  for(let k=1;k<=P.years;k++){ let s=0;
+    for(let m=1;m<=12;m++){ const t=(k-1)*12+m, owe=b*(1+(t-1<P.hRenew?S.i1:S.i2)), q=Math.min(owe,t-1<S.end?(t<=P.hRenew?S.pay1:S.pay2):0); b=owe-q; s+=q; }
+    const f=Math.pow(1+P.infl,k); pay.push(s/f); bal.push(b/f); }
+  return {pay,bal};
+}
+// Place le montant disponible : « first », puis « then » quand la limite est atteinte
+function placeLump(P,first,then){
+  const st={rr:P.rr.slice(),tf:P.tf,nr:P.nr,room:P.room,ded:[0,0],extra:0,put:{}}; let x=P.lump;
+  const go=k=>{ let cap=0;
+    if(k==='celi'){ cap=Math.min(x,st.room); st.tf+=cap; st.room-=cap; }
+    else if(k==='hypo'){ cap=Math.min(x,P.hBal,P.hPrepay); st.extra+=cap; }
+    else if(k==='reer'){ for(const p of P.ppl.slice().sort((a,b)=>P.cpp[b]+P.pen[b]-P.cpp[a]-P.pen[a])){ if(P.age[p]>71) continue; const q=Math.min(x-cap,P.rroom[p]); st.rr[p]+=q; st.ded[p]+=q; cap+=q; } }
+    else { cap=x; st.nr+=cap; }
+    if(cap>.5) st.put[k]=(st.put[k]||0)+cap; x-=cap; };
+  if(x>0){ go(first); if(x>.5&&then!==first) go(then); if(x>.5) go('autre'); }
+  st.mort=mortgageYears(P,st.extra); return st;
+}
+/* Simulation des retraits. strat = {L : revenu imposable visé par personne avec le FERR, order : ordre des retraits restants}
+   o = {path : rendement réel de chaque année, infl : inflation du scénario, spend} */
+function retire(P,st,strat,o){
+  o=o||{};
+  const spend=o.spend===undefined?P.spend:o.spend, infl=o.infl===undefined?P.infl:o.infl, g0=(1+P.r)/(1+P.infl)-1, L=P.ppl, zero=[0,0];
+  const part=Math.max(0,P.r)*(P.eq*.5+(1-P.eq))/L.length, newRoom=CELI_2027/(1+P.infl)*L.length;
+  const rr=st.rr.slice(), hist=[]; let tf=st.tf, nr=st.nr, room=st.room, back=0, debt=0, fail=0, taxes=0, c;
+  const ctx=k=>{ const x={cpp:[0,0],pen:[0,0],oas:[0,0],fr:[0,0],ageD:[0,0],ded:k===1?st.ded:zero,nrInc:nr*part};
+    for(const p of L){ const a=P.age[p]+k; x.ageD[p]=a; x.fr[p]=a>65?1:a===65?.5:0; x.cpp[p]=P.cpp[p]; x.pen[p]=P.penIdx?P.pen[p]:P.pen[p]/Math.pow(1+infl,k);
+      x.oas[p]=x.fr[p]*(P.oas[p]===null?(a>75?OAS75:OAS26):P.oas[p]); }
+    return x; };
+  for(let k=1;k<=P.years;k++){
+    room+=newRoom+back; back=0; c=ctx(k);
+    const d=[0,0], need=spend+st.mort.pay[k];
+    for(const p of L){ const fix=c.cpp[p]+c.pen[p]+c.oas[p]+c.nrInc-c.ded[p]; d[p]=Math.min(rr[p],Math.max(rr[p]*ferrMin(P.age[p]+k-1),strat.L-fix,0)); }
+    let y=tally(P,c,d), gap=need-y.cash, fromTf=0, fromNr=0;
+    for(const a of strat.order){
+      if(gap<=.5) break;
+      if(a==='nr'){ const q=Math.min(nr,gap); nr-=q; fromNr+=q; gap-=q; }
+      else if(a==='tf'){ const q=Math.min(tf,gap); tf-=q; fromTf+=q; back+=q; gap-=q; }
+      else { const free=[rr[0]-d[0],rr[1]-d[1]], tot=free[0]+free[1]; if(tot<.5) continue;
+        const at=x=>tally(P,c,[d[0]+free[0]*x,d[1]+free[1]*x]), full=at(1); let gain=gap+y.cash, hi=1;
+        if(full.cash>gain){ let lo=0; hi=1; let flo=y.cash-gain, fhi=full.cash-gain;
+          for(let i=0;i<14&&hi-lo>1e-6;i++){ let m=i%3===2?(lo+hi)/2:lo-flo*(hi-lo)/(fhi-flo); const v=at(m).cash-gain; if(v>=0){hi=m;fhi=v; if(v<1) break;} else{lo=m;flo=v;} } }
+        d[0]+=free[0]*hi; d[1]+=free[1]*hi; const ny=tally(P,c,d); gap-=ny.cash-y.cash; y=ny; }
+    }
+    rr[0]=Math.max(0,rr[0]-d[0]); rr[1]=Math.max(0,rr[1]-d[1]);
+    if(gap>1){ debt+=gap; if(!fail) fail=k; }
+    else if(gap<0){ const q=Math.min(-gap,room); tf+=q; room-=q; nr+=-gap-q; }
+    const mv=Math.min(nr,Math.max(0,room)); nr-=mv; tf+=mv; room-=mv;      // le non enregistré remplit les droits CELI
+    taxes+=y.tax+y.claw;
+    if(!o.fast) hist.push({k,d:d.slice(),fromTf,fromNr,tax:y.tax,claw:y.claw,gis:y.gis,oas:c.oas[0]+c.oas[1],pens:c.cpp[0]+c.cpp[1]+c.pen[0]+c.pen[1],mort:st.mort.pay[k],short:Math.max(0,gap>1?gap:0),c});
+    const g=o.path?o.path[k]:g0; rr[0]*=1+g; rr[1]*=1+g; tf*=1+g; nr*=1+g; debt*=1+Math.max(0,g0);
+    if(!o.fast) Object.assign(hist[hist.length-1],{rr:rr[0]+rr[1],tf,nr});
+  }
+  // Solde du FERR imposé d'un coup à la fin, chacun dans sa déclaration
+  const end=tally(P,c,[rr[0],rr[1]]), none=tally(P,c,[0,0]), dueTax=Math.max(0,end.tax+end.claw-none.tax-none.claw);
+  return {W:tf+nr+rr[0]+rr[1]-dueTax-debt-st.mort.bal[P.years], fail, taxes, hist, lasts:fail?fail-1:P.years};
+}
+const ROUTES={ferr:{L:0,order:['rr','nr','tf']},celi:{L:0,order:['tf','nr','rr']},autre:{L:0,order:['nr','rr','tf']}};
+const LEVELS=[20000,25000,30000,40000,50000,58523,75000,95323,117045];
+function bestRoute(P,st){
+  // Un ordre simple est gardé, sauf si un ordre plus précis rapporte nettement plus
+  let b=null; const test=(s,need)=>{ const z=retire(P,st,s,{fast:true}).W; if(!b||z>b.W+need) b={W:z,s}; };
+  Object.values(ROUTES).forEach(s=>test(s,1));
+  const simple=b, gain=Math.max(500,.003*Math.abs(b.W));
+  for(const L of [0,...LEVELS]) test({L,order:['nr','tf','rr']},1);
+  for(const L of LEVELS) test({L,order:['nr','rr','tf']},1);
+  return b.W>simple.W+gain?b:simple;
+}
+function retirePlan(P){
+  const kinds=['celi','autre']; if(P.hBal>0&&P.hPrepay>0) kinds.push('hypo'); if(P.ppl.some(p=>P.rroom[p]>0&&P.age[p]<=71)) kinds.push('reer');
+  let st=placeLump(P,'celi','autre'), route=bestRoute(P,st).s, places=[];
+  if(P.lump>0){
+    const tries=[route,ROUTES.ferr,ROUTES.celi];
+    for(const a of kinds){ let b=null; for(const t of kinds){ if(t===a&&a!=='autre') continue; const s=placeLump(P,a,t); for(const q of tries){ const W=retire(P,s,q,{fast:true}).W; if(!b||W>b.W+1) b={id:a,W,st:s}; } } places.push(b); }
+    places.sort((a,b)=>b.W-a.W); st=places[0].st; route=bestRoute(P,st).s;
+  }
+  const rows=[{id:'mix',s:route},...Object.entries(ROUTES).map(([id,s])=>({id,s}))].map(x=>Object.assign(x,{sim:retire(P,st,x.s)}));
+  // Dépense maximale qui tient jusqu'à la fin au rendement attendu
+  const ok=v=>[route,ROUTES.ferr,ROUTES.celi,ROUTES.autre].some(s=>!retire(P,st,s,{spend:v,fast:true}).fail);
+  let lo=0, hi=Math.max(20000,P.spend); while(ok(hi)&&hi<5e6){ lo=hi; hi*=1.5; }
+  for(let i=0;i<13;i++){ const m=(lo+hi)/2; ok(m)?lo=m:hi=m; }
+  return {st,route,rows,places,max:lo};
+}
+// Ce qu'il reste d'un retrait additionnel de 1 000 $ du FERR, la première année
+function extraCost(P,plan,p){
+  const h=plan.rows[0].sim.hist[0], a=tally(P,h.c,h.d), d=h.d.slice(); d[p]+=1000; const b=tally(P,h.c,d);
+  return {tax:b.tax-a.tax,claw:b.claw-a.claw,gis:a.gis-b.gis,net:b.cash-a.cash};
+}
+const RET_N=400, RET_LEVELS=[.8,.9,1,1.1,1.2];
+function* retireMC(P,plan){
+  const n=mirrored(20270101), mu=Math.log(1+P.r), win=RET_LEVELS.map(()=>0), last=[], alt={ferr:0,celi:0}, total=RET_N; 
+  for(let i=0;i<RET_N;i++){
+    n.next(); const raw=[0]; for(let k=1;k<=P.years;k++) raw.push(Math.exp(mu+P.vol*n.n()));
+    const infl=Math.max(0,P.infl+P.sdInfl*n.n()), path=raw.map(x=>x/(1+infl)-1);
+    RET_LEVELS.forEach((q,j)=>{ const z=retire(P,plan.st,plan.route,{path,infl,spend:P.spend*q,fast:true}); if(!z.fail) win[j]++; if(q===1) last.push(z.lasts); });
+    for(const k in alt) if(!retire(P,plan.st,ROUTES[k],{path,infl,fast:true}).fail) alt[k]++;
+    yield (i+1)/total;
+  }
+  last.sort((a,b)=>a-b);
+  return {win:win.map(x=>x/RET_N),last:[quant(last,.1),quant(last,.5)],alt:{ferr:alt.ferr/RET_N,celi:alt.celi/RET_N}};
+}
 </script>
 
 <script id="ui">
@@ -494,7 +649,9 @@ const PROVS={QC:['Québec','Quebec'],ON:['Ontario','Ontario'],BC:['Colombie-Brit
 const provName=k=>T(...PROVS[k]);
 let mcRun=0, mcLast='';
 const DEF = {
-  prov:'QC', who:'pair',
+  prov:'QC', who:'pair', phase:'work',
+  age0:68, age1:66, until:95, spend:62000, cpp0:12000, cpp1:9000, pen0:18000, pen1:0, penIdx:false, oas0:'', oas1:'',
+  rr0:250000, rr1:120000, tfb0:60000, tfb1:40000, rroom0:0, rroom1:0, nr:30000, rmOn:false,
   lump0:12000, lump1:8000, monthly0:600, monthly1:400, split:'half', share0:50,
   lump:20000, monthly:1000, years:20, n0:'Personne 1', n1:'Personne 2',
   inc0:95000, inc1:70000, ret0:55000, ret1:50000, celi0:25000, celi1:15000, reer0:30000, reer1:20000, new0:'', new1:'',
@@ -523,6 +680,7 @@ function clean(x){
   for(const k in DEF){ const v=x[k];
     if(k==='debts'){ if(Array.isArray(v)) d.debts=v.slice(0,30).filter(q=>q&&num(q.bal)&&num(q.rate)&&num(q.pay)).map(q=>({name:str(q.name),bal:q.bal,rate:q.rate,pay:q.pay,own:q.own===1?1:0})); }
     else if(k==='prov') d.prov=Object.prototype.hasOwnProperty.call(PROVS,v)?v:'QC';   // sauvegarde d'avant les autres provinces : Québec
+    else if(k==='phase'){ if(v==='ret') d.phase=v; }
     else if(k==='who'){ if(['solo','pair','sep'].includes(v)) d.who=v; }
     else if(k==='split'){ if(['half','income','custom'].includes(v)) d.split=v; }
     else if(k==='profile'){ if(Object.prototype.hasOwnProperty.call(PROFILES,v)) d[k]=v; }
@@ -665,7 +823,7 @@ const row=(k,l,u,h,ph)=>`<div class="row"><label for="${k}">${l}</label>${inp(k,
 const solo=()=>D.who==='solo', sepa=()=>D.who==='sep';
 const pair=(a,l,u,h,ph)=>solo()?row(a+'0',l,u,h,ph):`<div class="row pair"><span class="lab">${l}</span>${inp(a+'0',u,l+', '+D.n0,ph)}${inp(a+'1',u,l+', '+D.n1,ph)}${h?`<small>${h}</small>`:''}</div>`;
 const chk=(k,l)=>`<label class="check"><input type="checkbox" data-c="${k}" ${D[k]?'checked':''}><span>${l}</span></label>`;
-const OPEN={g1:true,g2:true,g3:true,g4:true,g5:false,g6:false};
+const OPEN={r1:true,r2:true,r3:true,r4:true,g1:true,g2:true,g3:true,g4:true,g5:false,g6:false};
 const grp=(id,t,b)=>`<details class="group" id="${id}" ${OPEN[id]?'open':''}><summary>${t}</summary><div class="body">${b}</div></details>`;
 
 const sel=(id,l,opts,v,h)=>`<div class="row one"><label for="${id}">${l}</label><select id="${id}">${opts.map(([k,t])=>`<option value="${k}" ${k===v?'selected':''}>${t}</option>`).join('')}</select>${h?`<small${id==='split'?' id="splitNote"':''}>${h}</small>`:''}</div>`;
@@ -682,9 +840,9 @@ function form(){
   const yr=T('ans','yrs'), names=`<div class="names"><span class="lab">${T('Prénoms','First names')}</span><input type="text" data-n="n0" value="${esc(D.n0)}" aria-label="${T('Nom de la première personne','Name of the first person')}"><input type="text" data-n="n1" value="${esc(D.n1)}" aria-label="${T('Nom de la deuxième personne','Name of the second person')}"></div>`;
   document.getElementById('groups').innerHTML=typo(
   `<div class="row prov"><label for="prov">${T('Province ou territoire','Province or territory')}</label><select id="prov">${Object.keys(PROVS).sort((a,b)=>provName(a).localeCompare(provName(b),LANG)).map(k=>`<option value="${k}" ${k===D.prov?'selected':''}>${provName(k)}</option>`).join('')}</select><small>${T('Où vous habitez le 31 décembre. Fixe les taux d\'impôt et les subventions REEE.','Where you live on December 31. Sets tax rates and RESP grants.')}</small></div>`+
-  `<div class="whobox">`+sel('who',T('Pour qui ?','Who is this for?'),[['solo',T('Une personne','One person')],['pair',T('Un couple, argent combiné','A couple, combined money')],['sep',T('Un couple, comptes séparés','A couple, separate accounts')]],D.who,
-    sepa()?T('Chacun place son propre argent et paie sa part de l\'hypothèque. Les résultats montrent aussi ce que donnerait l\'argent combiné.','Each person invests their own money and pays their share of the mortgage. Results also show what combining the money would give.'):'')+(sepa()?names:'')+`</div>`+
-  grp('g1',T('Argent à placer','Money to put to work'),
+  `<div class="whobox">`+sel('phase',T('Votre situation','Your situation'),[['work',T('J\'épargne encore','I am still saving')],['ret',T('Je suis à la retraite','I am retired')]],D.phase,retired()&&!solo()?T('Si une seule personne est à la retraite, ajoutez le salaire de l\'autre à ses pensions, ou gardez « J\'épargne encore ».','If only one of you is retired, add the other\'s salary to their pensions, or stay on “I am still saving”.'):'')+sel('who',T('Pour qui ?','Who is this for?'),(retired()?[['solo',T('Une personne','One person')],['pair',T('Un couple','A couple')]]:[['solo',T('Une personne','One person')],['pair',T('Un couple, argent combiné','A couple, combined money')],['sep',T('Un couple, comptes séparés','A couple, separate accounts')]]),D.who,
+    sepa()?T('Chacun place son propre argent et paie sa part de l\'hypothèque. Les résultats montrent aussi ce que donnerait l\'argent combiné.','Each person invests their own money and pays their share of the mortgage. Results also show what combining the money would give.'):'')+(sepa()||retired()&&!solo()?names:'')+`</div>`+
+  (retired()?retGroups(yr):grp('g1',T('Argent à placer','Money to put to work'),
     (sepa()?heads()+pair('lump',T('Montant disponible maintenant','Amount available now'),'$')+pair('monthly',T('Épargne chaque mois','Savings each month'),'$',T('Ce qui reste à chacun après sa part de l\'hypothèque et des dépenses.','What each person has left after their share of the mortgage and expenses.'))
       :row('lump',T('Montant disponible maintenant','Amount available now'),'$')+row('monthly',T('Épargne chaque mois','Savings each month'),'$'))+
     row('years',T('Horizon','Time horizon'),yr,T('Dans combien d\'années vous comptez utiliser cet argent.','How many years until you plan to use this money.')))+
@@ -718,16 +876,16 @@ function form(){
       [['bal',T('Solde ($)','Balance ($)')],['rate',T('Taux (%)','Rate (%)')],['pay',T('Par mois ($)','Per month ($)')]].map(([f,l])=>`<label>${l}<input type="text" inputmode="decimal" data-d="${i}" data-f="${f}" value="${show(d[f])}"></label>`).join('')+(sepa()?`<label class="full own"><span>${T('Dette de','Owed by')}</span><select data-d="${i}" data-f="own">${[0,1].map(p=>`<option value="${p}" ${d.own===p?'selected':''}>${esc(nm(p))}</option>`).join('')}</select></label>`:'')+`</div>`).join('')+
       `<button type="button" id="addDebt">${T('Ajouter une dette','Add a debt')}</button></div>`:'')+
     chk('reserveOn',T('Argent à garder accessible (urgence, projet d\'ici 5 ans)','Money to keep accessible (emergencies, a project within 5 years)'))+(D.reserveOn?`<div class="sub">`+
-      row('reserve',T('Montant encore à mettre de côté','Amount still to set aside'),'$',T('Passe avant tout le reste et n\'est pas compté dans les rendements.','Comes before everything else and is not counted in returns.')+(sepa()?T(' Partagé comme l\'hypothèque.',' Split the same way as the mortgage.'):''))+`</div>`:''))+
+      row('reserve',T('Montant encore à mettre de côté','Amount still to set aside'),'$',T('Passe avant tout le reste et n\'est pas compté dans les rendements.','Comes before everything else and is not counted in returns.')+(sepa()?T(' Partagé comme l\'hypothèque.',' Split the same way as the mortgage.'):''))+`</div>`:'')))+
   grp('g5',T('Rendement et inflation','Returns and inflation'),
     `<div class="row one"><label for="profile">${T('Type de placements','Type of investments')}</label><select id="profile">${Object.keys(PROFILES).map(k=>`<option value="${k}" ${k===D.profile?'selected':''}>${profName(k)}</option>`).join('')}</select></div>`+
     row('ret',T('Rendement annuel avant frais','Annual return before fees'),'%',T('Calculé avec les normes 2026 de FP Canada et de l\'Institut de planification financière.','Based on the 2026 guidelines from FP Canada and the Institute of Financial Planning.'))+
     row('fees',T('Frais de placement par an','Investment fees per year'),'%',T('Environ 0,2 % pour un FNB indiciel, souvent 2 % ou plus pour un fonds commun.','About 0.2% for an index ETF, often 2% or more for a mutual fund.'))+
-    row('infl',T('Inflation','Inflation'),'%')+chk('real',T('Afficher les résultats en dollars d\'aujourd\'hui','Show results in today\'s dollars')))+
+    row('infl',T('Inflation','Inflation'),'%')+(retired()?'':chk('real',T('Afficher les résultats en dollars d\'aujourd\'hui','Show results in today\'s dollars'))))+
   grp('g6',T('Incertitude des scénarios','Scenario uncertainty'),
     row('vol',T('Volatilité annuelle des placements','Annual investment volatility'),'%',T('Ampleur normale des variations d\'une année à l\'autre. Suit le type de placements choisi.','Normal size of year-to-year swings. Follows the type of investments chosen.'))+
-    row('sdRate',T('Écart type du taux au renouvellement','Standard deviation of the renewal rate'),'%',T('En points. 1 : le taux tombe à moins d\'un point de votre prévision environ 2 fois sur 3.','In points. 1: the rate lands within one point of your forecast about 2 times out of 3.'))+
-    row('sdTax',T('Écart type du revenu au retrait','Standard deviation of income at withdrawal'),'%',T('En pourcentage du revenu prévu.','As a percentage of expected income.'))+
+    (retired()?'':row('sdRate',T('Écart type du taux au renouvellement','Standard deviation of the renewal rate'),'%',T('En points. 1 : le taux tombe à moins d\'un point de votre prévision environ 2 fois sur 3.','In points. 1: the rate lands within one point of your forecast about 2 times out of 3.'))+
+    row('sdTax',T('Écart type du revenu au retrait','Standard deviation of income at withdrawal'),'%',T('En pourcentage du revenu prévu.','As a percentage of expected income.')))+
     row('sdInfl',T('Écart type de l\'inflation moyenne','Standard deviation of average inflation'),'%',T('En points.','In points.'))));
 }
 const F=document.getElementById('form');
@@ -735,7 +893,7 @@ F.addEventListener('toggle',e=>{ if(e.target.id in OPEN) OPEN[e.target.id]=e.tar
 let timer; const later=()=>{clearTimeout(timer);timer=setTimeout(()=>{save();render();},120);};
 F.addEventListener('input',e=>{
   const t=e.target,ds=t.dataset; let n;
-  if(ds.k){ n=parse(t.value); const opt=/^(new\d|acc)$/.test(ds.k);
+  if(ds.k){ n=parse(t.value); const opt=/^(new\d|oas\d|acc)$/.test(ds.k);
     const ok=(t.value.trim()===''&&opt)||n>=0; t.setAttribute('aria-invalid',!ok);
     if(!ok) return; D[ds.k]=t.value.trim()===''?'':n; }
   else if(ds.n){ D[ds.n]=t.value; const p=+ds.n[1]; F.querySelectorAll(`[data-nm="${p}"]`).forEach(e=>e.textContent=nm(p)); F.querySelectorAll(`select[data-f=own] option[value="${p}"]`).forEach(e=>e.textContent=nm(p)); }
@@ -748,6 +906,7 @@ F.addEventListener('change',e=>{
   if(t.dataset.c){ const c=t.dataset.c; D[c]=t.checked; if(/On$/.test(c)){ form(); const el=F.querySelector(`[data-c=${c}]`); el&&el.focus(); } D.touched=true; later(); }
   if(t.id==='profile'){ D.profile=t.value; D.ret=PROFILES[t.value][1]; D.vol=PROFILES[t.value][2]; for(const k of ['ret','vol']) document.getElementById(k).value=show(D[k]); D.touched=true; later(); }
   if(t.dataset.f==='own'){ D.debts[t.dataset.d].own=+t.value; D.touched=true; later(); }
+  if(t.id==='phase'){ if(t.value==='ret'&&D.who==='sep') setWho('pair'); D.phase=t.value; mcLast=''; form(); $('phase').focus(); D.touched=true; later(); }
   if(t.id==='who'||t.id==='split'){ if(t.id==='who') setWho(t.value); else{ if(t.value==='custom') D.share0=Math.round(shareOf(D)*100); D.split=t.value; } form(); $(t.id).focus(); D.touched=true; later(); }
   if(t.id==='prov'){ D.prov=t.value; if(D.kidsOn){ form(); $('prov').focus(); } D.touched=true; later(); }
 });
@@ -758,7 +917,7 @@ F.addEventListener('click',e=>{
   if(t.dataset.del){ D.touched=true; D.debts.splice(+t.dataset.del,1); form(); later(); }
   if(t.id==='addDebt'){ D.touched=true; D.debts.push({name:T('Autre dette','Other debt'),bal:5000,rate:7,pay:200,own:0}); form(); later(); }
   if(t.id==='print') window.print();
-  if(t.id==='reset'&&confirm(T('Remplacer tous vos chiffres par ceux de l\'exemple ?','Replace all your numbers with the example?')+(session?T(' Votre sauvegarde chiffrée sera aussi remplacée.',' Your encrypted save will be replaced too.'):''))){ D=Object.assign(fresh(),{prov:D.prov,who:D.who}); form(); save(); render(); }
+  if(t.id==='reset'&&confirm(T('Remplacer tous vos chiffres par ceux de l\'exemple ?','Replace all your numbers with the example?')+(session?T(' Votre sauvegarde chiffrée sera aussi remplacée.',' Your encrypted save will be replaced too.'):''))){ D=Object.assign(fresh(),{prov:D.prov,who:D.who,phase:D.phase}); form(); save(); render(); }
 });
 
 /* ---------- Passage des champs au moteur ---------- */
@@ -798,6 +957,7 @@ const rank=k=>{const i=ORDER.findIndex(o=>k.startsWith(o));return i<0?99:i;};
 const sw=c=>`<span class="sw" style="background:var(${c})"></span>`;
 
 function render(){
+  if(retired()) return renderRet();
   const J=params(D), sep=J.sep, P=sep?Object.assign({},J,{spousal:false}):J, S=schedule(P), n=N(), stop=h=>{ mcRun++; out.innerHTML=typo(h); };
   if(S.error) return stop(`<p class="error">${T(`Le versement de ${money(P.hPay)} ne rembourse pas l'hypothèque en 50 ans ou moins. Les intérêts seuls coûtent environ ${money(S.min)} par mois. Vérifiez le solde, le taux ou le versement.`,`A payment of ${money(P.hPay)} does not pay off the mortgage within 50 years. Interest alone costs about ${money(S.min)} a month. Check the balance, the rate or the payment.`)}</p>`);
   const badDebt=P.debts.find(d=>!isFinite(nper(d.bal,d.rate/12,d.pay)));
@@ -991,6 +1151,141 @@ function mcHTML(m,P,unit){
    <h3>${T('Ce qui pèse le plus sur la décision','What weighs most on the decision')}</h3><p class="note">${T(`Écart entre ${A} et ${B} quand un seul facteur varie, dans 8 scénarios sur 10. À droite du trait, ${A} gagne; à gauche, ${B}. Plus la barre est large, plus le facteur compte.`,`Gap between ${A} and ${B} when only one factor varies, in 8 scenarios out of 10. Right of the line, ${A} wins; left of it, ${B}. The wider the bar, the more the factor matters.`)}</p>
    <div class="bars">${tor}</div>
    <p class="note">${top&&top.hi-top.lo>=20?T(`Le facteur le plus important est « ${fname(top.k).toLowerCase()} ». `,`The most important factor is “${fname(top.k).toLowerCase()}”. `).replace('reer','REER').replace('rrsp','RRSP'):''}${T(`Tous les facteurs ensemble donnent un écart de ${signed(m.gap[0])} à ${signed(m.gap[2])}, médiane ${signed(m.gap[1])}. L'ampleur des variations se règle dans « Incertitude des scénarios ».`,`All factors together give a gap from ${signed(m.gap[0])} to ${signed(m.gap[2])}, median ${signed(m.gap[1])}. Adjust the size of the swings under “Scenario uncertainty”.`)}</p>`;
+}
+
+/* ---------- Mode retraité : formulaire et résultats ---------- */
+const retired=()=>D.phase==='ret';
+function retGroups(yr){
+  const two=!solo();
+  return grp('r1',T('Votre plan','Your plan'),
+    (two?heads():'')+pair('age',T('Âge au 31 décembre 2026','Age on December 31, 2026'),yr)+
+    row('until',T('Planifier jusqu\'à l\'âge de','Plan until age'),yr,two?T('Âge de la plus jeune des deux personnes à la fin du plan.','Age of the younger person at the end of the plan.'):T('Mieux vaut viser long : 95 ans est un choix courant.','Aim long: 95 is a common choice.'))+
+    row('spend',T('Dépenses par an, après impôt','Spending per year, after tax'),'$',T('En dollars d\'aujourd\'hui, sans l\'hypothèque.','In today\'s dollars, not counting the mortgage.'))+
+    row('lump',T('Montant à placer maintenant','Amount to invest now'),'$',T('De l\'argent qui n\'est pas déjà dans les comptes plus bas.','Money that is not already in the accounts below.')))+
+  grp('r2',T('Revenus garantis par an','Guaranteed income per year'),
+    (two?heads():'')+pair('cpp',T('RRQ ou RPC','QPP or CPP'),'$')+pair('pen',T('Pension d\'employeur ou rente','Employer pension or annuity'),'$')+
+    chk('penIdx',T('Ces pensions d\'employeur suivent l\'inflation','These employer pensions keep up with inflation'))+
+    pair('oas',T('Sécurité de la vieillesse','Old Age Security'),'$',T('Vide : montant maximal dès 65 ans (9 150 $, puis 10 065 $ après 75 ans). Inscrivez moins si vous avez vécu moins de 40 ans au Canada. Le Supplément de revenu garanti est calculé automatiquement.','Blank: the maximum from age 65 ($9,150, then $10,065 after 75). Enter less if you lived in Canada for under 40 years. The Guaranteed Income Supplement is calculated automatically.'),'auto'))+
+  grp('r3',T('Épargne actuelle','Current savings'),
+    (two?heads():'')+pair('rr',T('REER et FERR','RRSP and RRIF'),'$')+pair('tfb',T('CELI','TFSA'),'$')+
+    pair('celi',T('Droits CELI inutilisés','Unused TFSA room'),'$',T('Au 31 décembre 2026. Les 7 500 $ de 2027 s\'ajoutent automatiquement.','As of December 31, 2026. The $7,500 for 2027 is added automatically.'))+
+    pair('rroom',T('Droits REER inutilisés','Unused RRSP room'),'$',T('Utilisables jusqu\'à la fin de l\'année de vos 71 ans.','Can be used until the end of the year you turn 71.'))+
+    row('nr',T('Compte non enregistré','Non-registered account'),'$'))+
+  grp('r4',T('Hypothèque','Mortgage'),chk('rmOn',T('J\'ai encore une hypothèque','I still have a mortgage'))+(D.rmOn?`<div class="sub">`+
+    row('hBal',T('Solde','Balance'),'$')+row('hRate',T('Taux fixe actuel','Current fixed rate'),'%')+row('hPay',T('Versement mensuel','Monthly payment'),'$')+row('hRenew',T('Mois avant le renouvellement','Months until renewal'),T('mois','mo'))+row('hRate2',T('Taux prévu au renouvellement','Expected rate at renewal'),'%')+row('hPrepay',T('Remboursement anticipé permis','Prepayment allowed'),'$')+`</div>`:''));
+}
+function retParams(){
+  const one=solo(), two=(a,b)=>[a,one?0:b], o=x=>x===''?null:x, ppl=one?[0]:[0,1], age=two(D.age0,D.age1), young=Math.min(...ppl.map(p=>age[p]));
+  return {ppl,prov:D.prov,tax:TAXES[D.prov],age,years:Math.max(1,Math.min(55,Math.round(D.until-young))),spend:D.spend,lump:D.lump,
+    cpp:two(D.cpp0,D.cpp1),pen:two(D.pen0,D.pen1),penIdx:D.penIdx,oas:[o(D.oas0),o(D.oas1)],rr:two(D.rr0,D.rr1),tf:D.tfb0+(one?0:D.tfb1),
+    room:D.celi0+(one?0:D.celi1),rroom:two(D.rroom0,D.rroom1),nr:D.nr,
+    hBal:D.rmOn?D.hBal:0,hRate:D.hRate/100,hRate2:D.hRate2/100,hPay:D.hPay,hRenew:Math.round(D.hRenew),hPrepay:D.hPrepay,
+    r:(D.ret-D.fees)/100,eq:PROFILES[D.profile][0],infl:D.infl/100,vol:D.vol/100,sdInfl:D.sdInfl/100};
+}
+const rname=id=>({mix:T('Ordre calculé','Calculated order'),ferr:T('FERR d\'abord, CELI en dernier','RRIF first, TFSA last'),celi:T('CELI d\'abord, FERR en dernier','TFSA first, RRIF last'),autre:T('Non enregistré, puis FERR, puis CELI','Non-registered, then RRIF, then TFSA')})[id];
+const pname=id=>({celi:T('CELI','TFSA'),reer:T('REER','RRSP'),hypo:T('Hypothèque','Mortgage'),autre:T('Compte non enregistré','Non-registered account')})[id];
+function renderRet(){
+  const P=retParams(), S=schedule(P), stop=h=>{ mcRun++; out.innerHTML=typo(`<p class="error">${h}</p>`); };
+  if(P.ppl.some(p=>P.age[p]<50||P.age[p]>105)) return stop(T('Inscrivez un âge entre 50 et 105 ans. Avant, le mode « J\'épargne encore » convient mieux.','Enter an age between 50 and 105. Before that, “I am still saving” is a better fit.'));
+  if(D.until<=Math.min(...P.ppl.map(p=>P.age[p]))) return stop(T('L\'âge de fin du plan doit dépasser l\'âge actuel.','The age at the end of the plan must be higher than the current age.'));
+  if(S.error) return stop(T('Le versement hypothécaire ne rembourse pas le prêt en 50 ans ou moins. Vérifiez le solde, le taux ou le versement.','The mortgage payment does not pay off the loan within 50 years. Check the balance, the rate or the payment.'));
+  const R=retirePlan(P), best=R.rows[0], sim=best.sim, h=sim.hist[0], st=R.st, young=Math.min(...P.ppl.map(p=>P.age[p])), end=young+P.years;
+  const year=k=>2026+k, ageAt=k=>P.ppl.length===1?T(`à ${P.age[0]+k} ans`,`at age ${P.age[0]+k}`):P.ppl.map(p=>T(`${nm(p)} : ${P.age[p]+k} ans`,`${nm(p)}: ${P.age[p]+k}`)).join(', ');
+  const lasts=x=>x.fail?`${year(x.fail)}`:T(`toute la période`,`the whole plan`), floor=v=>money(Math.floor(v/100)*100);
+  const head=sim.fail?T(`À ce rythme, il manquerait de l'argent à partir de ${year(sim.fail)}`,`At this pace, you would run short of money from ${year(sim.fail)}`):T(`Votre argent durerait jusqu'à la fin du plan, en ${year(P.years)}`,`Your money would last to the end of the plan, in ${year(P.years)}`);
+  const sub=(sim.fail?T(`À ce moment-là (${ageAt(sim.fail)}), vos pensions et prestations ne couvriraient plus vos dépenses de ${money(P.spend)} par an. `,`By then (${ageAt(sim.fail)}), your pensions and benefits would no longer cover your spending of ${money(P.spend)} a year. `):T(`Vous dépensez ${money(P.spend)} par an et il resterait ${approx(sim.W)} après impôt à la fin, en dollars d'aujourd'hui. `,`You spend ${money(P.spend)} a year and ${approx(sim.W)} would be left after tax at the end, in today's dollars. `))
+    +(R.max>0?T(`Au rendement attendu, vous pourriez dépenser jusqu'à ${floor(R.max)} par an sans en manquer.`,`At the expected return, you could spend up to ${floor(R.max)} a year without running out.`):'');
+  const li=(c,l,v,note)=>`<li>${sw(c)}<span>${esc(l)}</span><b>${v}</b>${note?`<small>${note}</small>`:''}</li>`, box=(t,l)=>l.length?`<div><h3>${t}</h3><ul>${l.join('')}</ul></div>`:'', colon=T(' : ',': ');
+  const PC={celi:'--celi',reer:'--reer',hypo:'--hypo',autre:'--autre'}, mins=P.ppl.map(p=>st.rr[p]*ferrMin(P.age[p]));
+  const put=Object.entries(st.put).map(([k,v])=>li(PC[k],pname(k),money(v),k==='celi'?T('selon vos droits; ceux de 2027 s\'ouvrent le 1er janvier','within your room; 2027 room opens January 1'):k==='reer'?T('déduit de votre revenu de 2027','deducted from your 2027 income'):''));
+  const takes=P.ppl.filter(p=>h.d[p]>.5).map(p=>{ const m=mins[p===0?0:P.ppl.indexOf(p)]; return li('--reer',T('REER ou FERR','RRSP or RRIF')+suf(p),money(h.d[p]),m>.5?T(`minimum obligatoire : ${money(m)}`,`required minimum: ${money(m)}`):''); });
+  if(h.fromNr>.5) takes.push(li('--autre',pname('autre'),money(h.fromNr))); if(h.fromTf>.5) takes.push(li('--celi',pname('celi'),money(h.fromTf)));
+  if(!takes.length) takes.push(li('--autre',T('Aucun retrait nécessaire','No withdrawal needed'),money(0)));
+  const inc=[li('--hypo',T('Rentes et pensions','Pensions'),money(h.pens))]; if(h.oas>0) inc.push(li('--hypo',T('Sécurité de la vieillesse','Old Age Security'),money(h.oas),h.claw>.5?T(`dont ${money(h.claw)} à rembourser`,`of which ${money(h.claw)} must be repaid`):'')); if(h.gis>.5) inc.push(li('--hypo',T('Supplément de revenu garanti','Guaranteed Income Supplement'),money(h.gis))); inc.push(li('--dette',T('Impôt sur le revenu','Income tax'),money(-h.tax)));
+
+  const same=Object.keys(ROUTES).find(k=>ROUTES[k]===R.route), others=R.rows.slice(1).filter(x=>x.s!==R.route&&(x.id!=='autre'||P.nr>0));
+  const tie=others.every(x=>x.sim.fail===sim.fail&&Math.abs(x.sim.W-sim.W)<Math.max(2000,.01*Math.abs(sim.W)));
+  const tbl=[best,...others].map((x,i)=>`<tr class="${i?'':'best'}"><td>${rname(i?x.id:same||'mix')}</td><td>${lasts(x.sim)}</td><td>${x.sim.fail?T('rien','nothing'):approx(x.sim.W)}</td><td>${approx(x.sim.taxes)}</td></tr>`).join('');
+  const L=R.route.L, o=R.route.order.map(k=>({nr:T('le compte non enregistré','the non-registered account'),tf:T('le CELI','the TFSA'),rr:T('le REER ou FERR','the RRSP or RRIF')})[k]).filter((_,i)=>R.route.order[i]!=='nr'||P.nr>0||st.nr>0);
+  const route=(tie?T('Pour vous, l\'ordre change très peu le résultat. ','For you, the order makes very little difference. '):'')+(L>0?T(`Chaque année, sortez du REER ou FERR jusqu'à un revenu imposable d'environ ${money(L)} par personne, même si vous n'avez pas besoin de tout. Le surplus va au CELI. S'il manque de l'argent, prenez ensuite dans cet ordre : ${o.join(', ')}.`,`Each year, withdraw from the RRSP or RRIF up to a taxable income of about ${money(L)} per person, even if you do not need it all. The surplus goes to the TFSA. If more is needed, draw in this order: ${o.join(', ')}.`)
+    :T(`Prenez d'abord le minimum obligatoire du FERR, s'il y en a un, puis ce qui manque dans cet ordre : ${o.join(', ')}.`,`Take the required RRIF minimum first, if there is one, then whatever is missing in this order: ${o.join(', ')}.`));
+
+  const total=z=>z.hist.reduce((a,x)=>a+x.gis,0), slow=R.rows[2].sim, trade=slow.hist[0].gis-h.gis>100&&total(sim)>total(slow);
+  const note=trade?T(` Ce plan réduit votre Supplément de revenu garanti en 2027 pour en recevoir plus par la suite. Le Supplément suit le revenu de l'année d'avant, donc la baisse arriverait à partir de juillet 2028. Validez ce plan avec Service Canada avant de retirer.`,` This plan lowers your Guaranteed Income Supplement in 2027 so you receive more later. The Supplement follows the previous year's income, so the drop would start in July 2028. Check this plan with Service Canada before withdrawing.`):'';
+
+  const cost=P.ppl.filter(p=>st.rr[p]>1000).map(p=>[p,extraCost(P,R,p)]);
+  const costTbl=cost.length?`<section><h2>${T('Ce que coûte un retrait de plus de 1 000 $','What an extra $1,000 withdrawal costs')}</h2><p>${T('En 2027, en plus des retraits du plan. Un retrait du CELI n\'a aucun de ces coûts : vous gardez 1 000 $.','In 2027, on top of the planned withdrawals. A TFSA withdrawal has none of these costs: you keep $1,000.')}</p>
+   <div class="scroll"><table><thead><tr><th>${T('Retrait du REER ou FERR','RRSP or RRIF withdrawal')}</th><th>${T('Impôt','Income tax')}</th><th>${T('Pension de vieillesse<br>à rembourser','Old Age Security<br>repaid')}</th><th>${T('Supplément<br>perdu','Supplement<br>lost')}</th><th>${T('Il vous reste','You keep')}</th></tr></thead><tbody>${cost.map(([p,c])=>`<tr><td>${P.ppl.length===1?T('Vous','You'):esc(nm(p))}</td><td>${money(c.tax)}</td><td>${money(c.claw)}</td><td>${money(c.gis)}</td><td><b>${money(c.net)}</b></td></tr>`).join('')}</tbody></table></div></section>`:'';
+  const pl=R.places, low=pl.length?pl[pl.length-1].W:0, mx=pl.length?Math.max(1,pl[0].W-low):1;
+  const where=pl.length>1?`<section><h2>${T(`Où placer vos ${money(P.lump)}`,`Where to put your ${money(P.lump)}`)}</h2><p>${T('Argent de plus à la fin du plan, par rapport au choix le moins bon. Après impôt et prestations, en dollars d\'aujourd\'hui. Si une limite est atteinte, le reste va au meilleur choix suivant.','Extra money at the end of the plan compared with the weakest choice. After tax and benefits, in today\'s dollars. When a limit is reached, the rest goes to the next best choice.')}</p><div class="bars">${pl.map(x=>`<div class="bar"><span class="name">${pname(x.id)}</span><div class="track"><div class="fill" style="width:calc((100% - 100px)*${((x.W-low)/mx).toFixed(4)});background:var(${PC[x.id]})"></div><b>${x.W-low<1?T('le moins bon','weakest'):'+'+approx(x.W-low)}</b></div></div>`).join('')}</div></section>`:'';
+
+  const need71=P.ppl.filter(p=>P.age[p]<=71&&P.rr[p]>0), dates=[];
+  P.ppl.filter(p=>P.age[p]===71&&P.rr[p]>0).forEach(p=>dates.push([T('31 décembre 2026','December 31, 2026'),T(`${P.ppl.length===1?'Vous avez':esc(nm(p))+' a'} 71 ans : dernier jour pour cotiser à ce REER et le convertir en FERR ou en rente.`,`${P.ppl.length===1?'You are':esc(nm(p))+' is'} 71: last day to contribute to this RRSP and convert it to a RRIF or annuity.`)]));
+  dates.push([T('1er janvier 2027','January 1, 2027'),T('7 500 $ de nouveaux droits CELI par personne. Les retraits CELI de 2026 redeviennent aussi des droits.','$7,500 of new TFSA room per person. TFSA withdrawals made in 2026 also become room again.')]);
+  dates.push([T('30 avril 2027','April 30, 2027'),T('Date limite de la déclaration de revenus. La produire à temps évite une interruption du Supplément de revenu garanti en juillet.','Tax filing deadline. Filing on time avoids an interruption of the Guaranteed Income Supplement in July.')]);
+  need71.filter(p=>P.age[p]<71).forEach(p=>dates.push([T('31 décembre ','December 31, ')+(2026+71-P.age[p]),T(`${P.ppl.length===1?'Année de vos 71 ans':'Année des 71 ans de '+esc(nm(p))} : le REER doit devenir un FERR ou une rente. Les retraits minimums commencent l'année suivante.`,`${P.ppl.length===1?'The year you turn 71':'The year '+esc(nm(p))+' turns 71'}: the RRSP must become a RRIF or annuity. Minimum withdrawals start the next year.`)]));
+
+  const how=[
+    T('Chaque année, le calcul additionne les pensions, la Sécurité de la vieillesse et le Supplément de revenu garanti, soustrait l\'impôt, puis retire ce qui manque pour payer vos dépenses. Les retraits se font en début d\'année et le reste fructifie.','Each year, the calculation adds up pensions, Old Age Security and the Guaranteed Income Supplement, subtracts tax, then withdraws what is missing to cover your spending. Withdrawals happen at the start of the year and the rest keeps growing.'),
+    T('L\'ordre calculé compare une vingtaine de façons de retirer et garde celle qui laisse le plus d\'argent à la fin, après impôt. À résultat presque égal, il garde la plus simple.','The calculated order compares about twenty ways to withdraw and keeps the one that leaves the most money at the end, after tax. When results are almost equal, it keeps the simplest one.'),
+    T(`Impôt : paliers fédéral et ${provName(P.prov)}, crédit d'âge, crédit pour revenu de pension et, pour un couple, fractionnement du revenu de pension dès 65 ans pour le FERR.`,`Tax: federal and ${provName(P.prov)} brackets, age credit, pension income credit and, for a couple, pension income splitting from age 65 for the RRIF.`),
+    T('Sécurité de la vieillesse : 15 % du revenu au-dessus de 95 323 $ est à rembourser. Supplément de revenu garanti : barème d\'octobre à décembre 2026, calculé sur le revenu de la même année plutôt que celui de l\'année précédente.','Old Age Security: 15% of income above $95,323 must be repaid. Guaranteed Income Supplement: October to December 2026 scale, calculated on the same year\'s income instead of the previous year\'s.'),
+    T('Retraits minimums du FERR : facteurs officiels selon l\'âge, à partir de l\'année qui suit vos 71 ans. Le FERR est aussi calculé ainsi s\'il a été ouvert plus tôt, alors que son minimum commencerait avant.','RRIF minimum withdrawals: official factors by age, starting the year after you turn 71. A RRIF opened earlier is treated the same way, even though its minimum would start sooner.'),
+    T('Tout est en dollars d\'aujourd\'hui. Les paliers d\'impôt, les prestations et la RRQ ou le RPC suivent l\'inflation. Les pensions d\'employeur perdent de la valeur, sauf si vous cochez qu\'elles sont indexées.','Everything is in today\'s dollars. Tax brackets, benefits and QPP or CPP keep up with inflation. Employer pensions lose value unless you check that they are indexed.'),
+    T('À la fin du plan, le REER ou FERR restant est imposé d\'un coup, comme au décès.','At the end of the plan, whatever is left in the RRSP or RRIF is taxed at once, as it would be at death.'),
+    P.ppl.length===2&&T('Le calcul suppose que les deux personnes vivent jusqu\'à la fin du plan. Après un décès, une pension de vieillesse disparaît et le fractionnement n\'est plus possible : refaites le calcul en mode « Une personne » pour vérifier.','The calculation assumes both people live to the end of the plan. After a death, one Old Age Security pension stops and splitting is no longer possible: run “One person” as a check.'),
+    T('Non inclus : Allocation de 60 à 64 ans, suppléments et réductions d\'impôt provinciaux pour aînés à faible revenu, contributions santé, gain en capital à la vente de placements non enregistrés (remplacé par un impôt annuel estimé), valeur de la maison et frais de soins.','Not included: the Allowance from 60 to 64, provincial supplements and tax reductions for low-income seniors, health premiums, capital gains when selling non-registered investments (replaced by an estimated yearly tax), home value and care costs.')].filter(Boolean);
+
+  const wasOpen=[...out.querySelectorAll('details')].map(d=>d.open);
+  out.innerHTML=typo((D.touched?'':`<p class="sample">${T('Ce sont des chiffres d\'exemple. Remplacez-les par les vôtres pour obtenir votre résultat.','These are example numbers. Replace them with yours to get your own result.')}</p>`)+
+  `<section class="answer"><h2>${esc(head)}</h2><p>${esc(sub)}</p><div class="plan">${box(T('À placer maintenant','To invest now')+colon+money(P.lump),put)}${box(T('Retraits en 2027','Withdrawals in 2027'),takes)}${box(T('Revenus en 2027','Income in 2027'),inc)}</div></section>
+  <section><h2>${T('Dans quel ordre retirer','Which order to withdraw in')}</h2><p>${route}${note}</p>
+   <div class="scroll"><table><thead><tr><th>${T('Ordre des retraits','Withdrawal order')}</th><th>${T('L\'argent suffit<br>jusqu\'en','Money lasts<br>until')}</th><th>${T('Reste à la fin,<br>après impôt','Left at the end,<br>after tax')}</th><th>${T('Impôt et pension<br>remboursée, au total','Tax and repaid<br>pension, in total')}</th></tr></thead><tbody>${tbl}</tbody></table></div></section>
+  ${costTbl}${where}
+  <section><h2>${T('Évolution de votre épargne','How your savings change')}</h2><p>${T('Solde à la fin de chaque année avec l\'ordre calculé, en dollars d\'aujourd\'hui. Le REER et le FERR sont montrés avant impôt.','Balance at the end of each year with the calculated order, in today\'s dollars. The RRSP and RRIF are shown before tax.')}</p><div id="chart"></div></section>
+  <section id="mc" aria-live="off"></section>
+  <section><h2>${T('Dates à surveiller','Dates to watch')}</h2><dl class="dates">${dates.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></section>
+  <section><details class="more"><summary>${T('Année par année','Year by year')}</summary><p class="disc">${T('En dollars d\'aujourd\'hui, avec l\'ordre calculé.','In today\'s dollars, with the calculated order.')}</p><div class="scroll"><table><thead><tr><th>${T('Année','Year')}</th><th>${T('Pensions','Pensions')}</th><th>${T('Vieillesse et<br>Supplément','Old Age and<br>Supplement')}</th><th>${T('Retrait<br>REER ou FERR','RRSP or RRIF<br>withdrawal')}</th><th>${T('Retrait<br>CELI','TFSA<br>withdrawal')}</th><th>${T('Retrait<br>non enregistré','Non-registered<br>withdrawal')}</th><th>${T('Impôt','Tax')}</th><th>${T('Épargne<br>restante','Savings<br>left')}</th></tr></thead><tbody>${sim.hist.map(z=>`<tr><td>${year(z.k)}<small>${P.ppl.map(p=>P.age[p]+z.k).join(T(' et ',' and '))} ${T('ans','yrs')}</small></td><td>${money(z.pens)}</td><td>${money(z.oas-z.claw+z.gis)}</td><td>${money(z.d[0]+z.d[1])}</td><td>${money(z.fromTf)}</td><td>${money(z.fromNr)}</td><td>${money(z.tax)}</td><td>${money(z.rr+z.tf+z.nr)}</td></tr>`).join('')}</tbody></table></div></details>
+  <details class="more"><summary>${T('Comment le calcul fonctionne','How the calculation works')}</summary><ul>${how.map(x=>`<li>${x}</li>`).join('')}</ul></details></section>
+  <section><p class="disc">${T('Estimation fondée sur vos hypothèses, pas un conseil financier personnalisé. Les rendements des marchés ne sont pas garantis. Avant un gros retrait, vérifiez l\'effet sur vos prestations auprès de Service Canada ou d\'un comptable.','An estimate based on your assumptions, not personalized financial advice. Market returns are not guaranteed. Before a large withdrawal, check the effect on your benefits with Service Canada or an accountant.')}</p></section>`);
+  [...out.querySelectorAll('details')].forEach((d,i)=>{ if(wasOpen[i]) d.open=true; });
+  retChart(P,st,sim); retStartMC(P,R);
+}
+function retChart(P,st,sim){
+  const host=$('chart'), W=Math.max(320,host.clientWidth||720), H=W<500?270:310, m={l:74,r:14,t:14,b:44}, n=P.years;
+  const S=[[T('REER et FERR','RRSP and RRIF'),'--reer',[st.rr[0]+st.rr[1],...sim.hist.map(h=>h.rr)]],[T('CELI','TFSA'),'--celi',[st.tf,...sim.hist.map(h=>h.tf)]],[T('Non enregistré','Non-registered'),'--autre',[st.nr,...sim.hist.map(h=>h.nr)]]].filter(s=>Math.max(...s[2])>1);
+  if(!S.length){ host.innerHTML=`<p class="note">${T('Aucune épargne à montrer.','No savings to show.')}</p>`; return; }
+  const top=Math.max(...S.flatMap(s=>s[2])), raw=top/4, mag=Math.pow(10,Math.floor(Math.log10(raw))), step=[1,2,2.5,5,10].map(k=>k*mag).find(k=>k>=raw), ymax=step*Math.ceil(top/step-1e-9);
+  const x=k=>m.l+k/n*(W-m.l-m.r), y=v=>H-m.b-v/ymax*(H-m.t-m.b); let g='';
+  for(let v=0;v<=ymax+1e-6;v+=step) g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${m.l-8}" y="${y(v)+4}" text-anchor="end">${money(v)}</text>`;
+  const tick=Math.max(1,Math.ceil(n/(W<500?4:7))); for(let k=0;k<=n;k+=tick) g+=`<text x="${x(k)}" y="${H-m.b+19}" text-anchor="middle">${2026+k}</text>`;
+  g+=`<text x="${(m.l+W-m.r)/2}" y="${H-4}" text-anchor="middle">${T('Fin de l\'année','End of year')}</text>`;
+  S.forEach(s=>g+=`<path d="M${s[2].map((v,k)=>x(k).toFixed(1)+','+y(v).toFixed(1)).join('L')}" fill="none" stroke="var(${s[1]})" stroke-width="2" stroke-linejoin="round"/>`);
+  g+=`<g id="hair" style="display:none"><line y1="${m.t}" y2="${H-m.b}" stroke="var(--ink)"/>${S.map(s=>`<circle r="4.5" fill="var(${s[1]})" stroke="var(--sheet)" stroke-width="2"/>`).join('')}</g>`;
+  host.innerHTML=`<div class="legend">${S.map(s=>`<span><i style="background:var(${s[1]})"></i>${s[0]}</span>`).join('')}</div><div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="${T('Solde de chaque compte par année. Flèches gauche et droite pour lire les valeurs.','Balance of each account by year. Use the left and right arrow keys to read values.')}">${g}</svg><div class="tip"></div></div>`;
+  const svg=host.querySelector('svg'), tip=host.querySelector('.tip'), hair=host.querySelector('#hair'); let cur=0;
+  const at=i=>{ cur=Math.max(0,Math.min(n,i)); const X=x(cur); hair.style.display=''; const l=hair.querySelector('line'); l.setAttribute('x1',X); l.setAttribute('x2',X); hair.querySelectorAll('circle').forEach((c,j)=>{c.setAttribute('cx',X);c.setAttribute('cy',y(S[j][2][cur]));});
+    tip.innerHTML=`${2026+cur} (${P.ppl.map(p=>P.age[p]+cur).join(T(' et ',' and '))} ${T('ans','yrs')})<br>`+S.map(s=>`<i style="background:var(${s[1]})"></i><b>${money(s[2][cur])}</b> ${s[0]}`).join('<br>'); tip.style.display='block'; const tw=tip.offsetWidth; tip.style.left=(X+14+tw>W?Math.max(0,X-14-tw):X+14)+'px'; tip.style.top='26px'; };
+  const off=()=>{hair.style.display='none';tip.style.display='none';};
+  svg.addEventListener('pointermove',e=>{const b=svg.getBoundingClientRect(); at(Math.round(((e.clientX-b.left)/b.width*W-m.l)/(W-m.l-m.r)*n));});
+  svg.addEventListener('pointerleave',off); svg.addEventListener('blur',off); svg.addEventListener('focus',()=>{ if(svg.matches(':focus-visible')) at(cur); });
+  svg.addEventListener('keydown',e=>{ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();at(cur+(e.key==='ArrowRight'?1:-1));} });
+}
+function retStartMC(P,R){
+  const me=++mcRun, host=$('mc'), title=`<h2>${T('Et si les marchés déçoivent ?','What if markets disappoint?')}</h2>`, wait=T(`Calcul de ${nf(RET_N)} scénarios…`,`Running ${nf(RET_N)} scenarios…`);
+  host.innerHTML=typo(title+`<p class="mcwait" role="status">${wait}</p>`)+`<div class="stale">${mcLast}</div>`;
+  const it=retireMC(P,R), msg=host.querySelector('.mcwait');
+  const step=()=>{ if(me!==mcRun) return; const t0=performance.now(); let q; do{ q=it.next(); }while(!q.done&&performance.now()-t0<14);
+    if(!q.done){ msg.textContent=`${wait} ${pct(Math.floor(q.value*100)/100,0)}`; setTimeout(step,0); return; }
+    mcLast=typo(retMC(q.value,P)); host.innerHTML=typo(title)+mcLast; };
+  setTimeout(step,350);
+}
+function retMC(m,P){
+  const P100=x=>pct(x>=1?1:Math.min(.99,x),0), base=m.win[2], verdict=m.win[0]<.5?T('Même en dépensant 20 % de moins, le plan ne tient pas dans la plupart des cas.','Even spending 20% less, the plan fails in most cases.'):base>=.9?T('Le plan est solide.','The plan is solid.'):base>=.75?T('Le plan tient dans la plupart des cas, avec un risque réel.','The plan holds in most cases, with a real risk.'):T('Le plan est risqué. Réduire un peu les dépenses change beaucoup le résultat.','The plan is risky. Spending a little less makes a big difference.');
+  return `<p class="lead">${T(`Sur ${nf(RET_N)} scénarios tirés au hasard, votre argent dure jusqu'à la fin du plan dans <b>${P100(base)} des cas</b>.`,`Across ${nf(RET_N)} random scenarios, your money lasts to the end of the plan <b>${P100(base)} of the time</b>.`)} ${verdict}${m.last[0]<P.years?T(` Dans un scénario sur 10, il ne suffit plus à partir de ${2027+Math.round(m.last[0])} ou avant.`,` In 1 scenario out of 10, it falls short from ${2027+Math.round(m.last[0])} or earlier.`):''}</p>
+   <h3>${T('Chances de tenir selon vos dépenses','Chance of lasting by spending level')}</h3><p class="note">${T('Une mauvaise séquence au début de la retraite fait plus de tort, car vous retirez de l\'argent pendant la baisse.','Bad years early in retirement do more harm, because you withdraw money while markets are down.')}</p>
+   <div class="bars">${RET_LEVELS.map((q,i)=>`<div class="bar"><span class="name">${money(P.spend*q)} ${T('par an','a year')}${q===1?T(' (votre plan)',' (your plan)'):''}</span><div class="track"><div class="fill" style="width:calc((100% - 70px)*${m.win[i].toFixed(4)});background:var(${q===1?'--btn':'--autre'})"></div><b>${P100(m.win[i])}</b></div></div>`).join('')}</div>
+   <p class="note">${T(`Avec vos dépenses actuelles, « ${rname('ferr')} » tient dans ${P100(m.alt.ferr)} des cas et « ${rname('celi')} » dans ${P100(m.alt.celi)}. Les rendements et l'inflation varient selon « Incertitude des scénarios ». Les dépenses restent fixes, alors qu'en réalité vous pourriez les réduire pendant une baisse.`,`At your current spending, “${rname('ferr')}” lasts in ${P100(m.alt.ferr)} of cases and “${rname('celi')}” in ${P100(m.alt.celi)}. Returns and inflation vary according to “Scenario uncertainty”. Spending stays fixed, although in real life you could cut back during a downturn.`)}</p>`;
 }
 
 function drawChart(P,bp,infl){
